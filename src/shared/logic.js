@@ -16,7 +16,7 @@ const L = (() => {
   const fifteenthAfter = s => { const d = parseISO(s); return iso(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 15))); };
 
   // ---- Weekly wages email ----
-  // Rows look like: "<n> <Lesson(20)-18 | T0613> <code> <course…> <type> dd/mm/yyyy HH:MM dur hours rate subtotal <teacher>"
+  // Rows look like: "<n> <Lesson(20)-18 | T9913> <code> <course…> <type> dd/mm/yyyy HH:MM dur hours rate subtotal <teacher>"
   function parseWeekly(raw) {
     const text = String(raw || "").replace(/ /g, " ").replace(/\s+/g, " ").trim();
     let week = null;

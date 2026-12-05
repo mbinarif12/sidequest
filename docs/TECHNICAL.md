@@ -326,8 +326,8 @@ How the harnesses work:
 
 - **Access:** web app `access: MYSELF`, runs as you. Each installer has their own copy and Sheet.
 - **Secrets:** only in GitHub Actions secrets (`CLASPRC_JSON`, `SCRIPT_ID`, `DEPLOYMENT_ID`); never printed; credentials file deleted after deploy; forks get none.
-- **No personal data in the repo:** tests, screenshots and examples use invented names and codes. `private/` is git-ignored. Check before pushing:
-  `git grep -n -i -E "<real first names>|<real course codes>|@gmail|@ucd"` should return nothing.
+- **No personal data in the repo:** tests, screenshots and examples use invented names and codes. `private/` is git-ignored.
+  `npm test` starts with `scripts/privacy-check.mjs`: if `private/blocklist.txt` exists (one real name or course code per line, never committed), any of those words in a tracked file fails the run.
 - **Page:** all record text is escaped (`esc`) before going into HTML; the PDF link only opens `https://` links.
 - **Sheet:** text starting with `=` is stored as text (formula injection guard).
 - **Email:** SideQuest only reads mail from `senders` (plus filenames containing "payslip" for the old-payslip search); it never sends mail except the optional summary to yourself.
