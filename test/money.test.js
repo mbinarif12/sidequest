@@ -73,4 +73,20 @@ const issues = (lines, students, lessons) => L.moneyIssues({ week, lines, totalH
   assert.strictEqual(L.periodFor("2026-10-25").end, "2026-10-25"); assert.strictEqual(L.periodFor("2026-10-26").end, "2026-11-29");
   T("pay periods: Sun 25 Oct is October's last day, Mon 26 Oct starts November's period");
 }
+{ // Your Abby case (invented here): admin writes IE0901, you wrote IE901, and the code is typed into the student's name
+  const S = [{ id: "orla", name: "IE901 Orla G11", subject: "Applied Maths", code: "", active: true }];
+  const Ls = [les("o", "orla", "2026-11-07", "11:00", 1.5, { kind: "demo", label: "IE901 - Orla G11 - Applied Math" })];
+  const out = issues([line(4, "Lesson(15)-1 IE0901 Orla G11 Applied Maths 1v1 Class", "IE0901", "2026-11-07", "11:00", 1.5)], S, Ls);
+  assert.strictEqual(out.length, 0, JSON.stringify(out));
+  T("admin's IE0901 matches your IE901 (leading zeros ignored), even when the code is typed into the student's name");
+  assert.strictEqual(issues([line(4, "Lesson(15)-1 IE0901 Orla G11 Applied Maths 1v1 Class", "IE0901", "2026-11-07", "11:00", 1.5)], [{ id: "orla", name: "Orla", subject: "G11 Applied Maths", code: "IE901", active: true }], Ls).length, 0);
+  T("…and the same with the code in its own field");
+}
+{ // A paid trial that never happened: flagged so you can tell admin
+  const out = issues([line(1, "TA0012 G11 Maths Trial class(Muhammad) Small Group", "", "2026-11-08", "12:00", 0.5)], [], []);
+  assert.strictEqual(out.length, 1); assert.strictEqual(out[0].sev, "warn"); assert.ok(/isn't in your lessons/.test(out[0].text));
+  const g = issues([line(1, "TA0012 G11 Maths Trial class(Muhammad) Small Group", "", "2026-11-08", "12:00", 0.5)], [{ id: "g10", name: "G10 group", subject: "Applied Maths", code: "", active: true }], []);
+  assert.ok(!g[0].studentId, "not pinned on a student called \"G10 group\" just because the line says \"Small Group\"");
+  T("a trial admin paid that isn't in your log (e.g. cancelled last minute) is flagged for you to raise with admin");
+}
 console.log("all money scenarios pass");

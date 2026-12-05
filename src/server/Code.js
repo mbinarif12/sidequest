@@ -338,7 +338,9 @@ function matchStudent_(title, students) {
   const t = String(title || "").toLowerCase();
   const act = students.filter(s => s.active);
   // 1) a course code in the title (e.g. "IE1042 - Applied Maths G12 - Sadhbh")
-  const byCode = act.find(s => s.code && new RegExp("\\b" + String(s.code).toLowerCase() + "\\b").test(t));
+  //    (codes compared without leading zeros, IE0563 = IE563; a code typed into the name counts too)
+  const titleCodes = (String(title || "").match(/\b[A-Za-z]{1,3}\d{3,6}\b/g) || []).map(L.normCode);
+  const byCode = titleCodes.length ? act.find(s => L.codesOf(s).some(c => titleCodes.indexOf(c) >= 0)) : null;
   if (byCode) return byCode;
   // 2) every word of the student's calendar keyword (name, plus subject when a student has two classes); most words wins
   //    On a tie (e.g. one student with a Maths and an Applied Maths class), the subject that fits the title best wins
@@ -460,6 +462,12 @@ function syncCalendar_() {
       // Event renamed to another student before you wrote it up: it becomes their class
       if (upd.source === "calendar" && !upd.topic && !upd.notes && upd.kind === "class" && upd.studentId !== s.id) {
         upd.studentId = s.id; upd.rate = rateFor_("class", date, s); upd.number = nextNumber_(s, lessons.filter(x => x.id !== upd.id)); out.updated++;
+      }
+      // It was logged as a trial/meeting/reports, but you've since said (or the title now says) it's a class: it becomes one,
+      // with a lesson number and the class rate. Your notes stay.
+      if (upd.source === "calendar" && OTHER_KINDS_.indexOf(upd.kind) >= 0) {
+        upd.kind = "class"; upd.studentId = s.id; upd.label = ""; upd.rate = rateFor_("class", date, s);
+        upd.number = nextNumber_(s, lessons.filter(x => x.id !== upd.id && (x.date < date || (x.date === date && (x.time || "") < time)))); out.updated++;
       }
       if (JSON.stringify(upd) !== JSON.stringify(linked)) { upsert_("Lessons", upd); Object.assign(linked, upd); }
       return;

@@ -321,4 +321,24 @@ function env(startAt) {
   t.to("2026-11-25 19:05").sync();
   assert.strictEqual(t.lessons().length, 2); T("a morning and an evening class with the same student stay two separate classes");
 }
+{ // Code typed into the name + leading zeros: the calendar title still finds the student
+  const t = env("2026-11-23 09:00"); t.student("orla", "IE901 Orla G11", { code: "", calKeyword: "IE901 Orla G11", subject: "Applied Maths" });
+  t.event("o1", "IE0901 - Orla - G11 Applied Maths", "2026-11-28 11:00", 90);
+  const d = t.to("2026-11-27 10:00").sync();
+  assert.strictEqual(d.calendar.planned[0].studentId, "orla");
+  T("an event titled IE0901 finds the student whose code (or name) says IE901");
+}
+{ // Marked as a trial by mistake, then changed to her class: the logged trial becomes lesson 1, notes kept
+  const t = env("2026-11-23 09:00"); t.student("orla", "Orla", { code: "IE901", subject: "G11 Applied Maths", pkgSize: 15 });
+  t.event("o1", "IE901 - Orla G11 - Applied Math", "2026-11-28 11:00", 90); t.event("o1", "IE901 - Orla G11 - Applied Math", "2026-12-05 11:00", 90);
+  t.G.api_tagEvent({ series: "o1", title: "IE901 - Orla G11 - Applied Math", tag: "demo" });
+  t.to("2026-11-28 12:35").sync();
+  let l = t.lessons()[0]; assert.strictEqual(l.kind, "demo");
+  t.G.api_save("lessons", l.id, { ...l, topic: "Kinematics" });
+  t.G.api_tagEvent({ series: "o1", title: "IE901 - Orla G11 - Applied Math", tag: "student", studentId: "orla" });
+  l = t.lessons()[0]; assert.strictEqual(l.kind, "class"); assert.strictEqual(+l.number, 1); assert.strictEqual(l.topic, "Kinematics"); assert.strictEqual(+l.rate, 35);
+  t.to("2026-12-05 12:35").sync();
+  assert.deepStrictEqual(t.lessons().map(x => x.kind + ":" + x.number).join(","), "class:1,class:2");
+  T("an event marked as a trial by mistake, changed to her class: the logged trial becomes lesson 1 (notes kept) and the next one lesson 2");
+}
 console.log("all calendar scenarios pass");

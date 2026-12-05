@@ -77,6 +77,20 @@ const L = (() => {
     return { issues, sumH, sumA };
   }
 
+  // Course codes: admin and your calendar don't always agree on leading zeros (IE0563 vs IE563), so compare them without
+  const CODE_RE = /\b[A-Za-z]{1,3}\d{3,6}\b/g;
+  const normCode = c => String(c || "").trim().toUpperCase().replace(/^([A-Z]+)0+(?=\d)/, "$1");
+  // Every code a student is known by: the code field, plus any code typed into their name or calendar keyword
+  const codesOf = s => [...new Set([s.code, ...(String(s.name || "") + " " + String(s.calKeyword || "")).match(CODE_RE) || []].filter(Boolean).map(normCode))];
+  // The words of a student's name that are a name (not a code like IE563 or a grade like G11)
+  // Generic words ("G10 group", "Small Group", "Maths class") never identify anyone: such names must match in full
+  const GENERIC = /^(group|groups|class|classes|small|lesson|lessons|maths?|applied|higher|ordinary|h|o|1v1|trial|demo|students?|the|and)$/;
+  const nameWords = s => {
+    const all = String(s.name || "").toLowerCase().split(/[\s\-–—·,]+/).filter(Boolean);
+    const w = all.filter(x => !/^[a-z]{1,3}\d{3,6}$/.test(x) && !/^g\d{1,2}$/.test(x));
+    return w.some(x => !GENERIC.test(x)) ? w : all;
+  };
+  const escRe = w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Match statement lines to logged lessons
   function matchStatement(p, students, lessons) {
     const inWeek = lessons.filter(l => l.date >= p.week.start && l.date <= p.week.end && PAID_KINDS.includes(l.kind));
@@ -86,9 +100,9 @@ const L = (() => {
     const subjWord = t => /appl/i.test(t) ? "applied" : /math/i.test(t) ? "maths" : "";
     const candidatesFor = line => {
       // Course code first, then everyone with that name (same subject first): admin sometimes puts the wrong code on a line
-      const byCode = line.code ? students.filter(s => s.code && s.code.toUpperCase() === line.code.toUpperCase()) : [];
+      const byCode = line.code ? students.filter(s => codesOf(s).includes(normCode(line.code))) : [];
       const lab = line.label.toLowerCase(), sw = subjWord(line.label);
-      const byName = students.filter(s => s.name && new RegExp(`\\b${s.name.toLowerCase()}\\b`).test(lab) && !byCode.includes(s))
+      const byName = students.filter(s => { const w = nameWords(s); return w.length && w.every(x => new RegExp(`\\b${escRe(x)}\\b`).test(lab)) && !byCode.includes(s); })
         .sort((a, b) => (subjWord(b.subject) === sw) - (subjWord(a.subject) === sw));
       return byCode.concat(byName);
     };
@@ -251,6 +265,6 @@ const L = (() => {
     return out;
   }
 
-  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, lineKey, PAID_KINDS, MONTHS };
+  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS };
 })();
 if (typeof module !== "undefined") module.exports = L;
