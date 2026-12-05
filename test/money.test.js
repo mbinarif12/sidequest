@@ -89,4 +89,20 @@ const issues = (lines, students, lessons) => L.moneyIssues({ week, lines, totalH
   assert.ok(!g[0].studentId, "not pinned on a student called \"G10 group\" just because the line says \"Small Group\"");
   T("a trial admin paid that isn't in your log (e.g. cancelled last minute) is flagged for you to raise with admin");
 }
+{ // Lesson counts: admin's "Lesson(20)-n" against your numbers
+  const S = [stu("ciara", "Ciara", "IE7801"), stu("dan", "Dan", "IE7802")];
+  const wk = (start, lines) => ({ week: { start, end: L.addDays(start, 6) }, lines, totalHours: 0, totalAmount: 0 });
+  const cl = (n, code, date, ctr, pre = "") => ({ ...line(n, `${pre}Lesson(20)-${ctr} ${code} x 1v1 Class`, code, date, "18:00", 1), counter: ctr, pkgSize: 20 });
+  const Ls = [les("a1", "ciara", "2026-11-03", "18:00", 1, { number: 15 }), les("a2", "ciara", "2026-11-10", "18:00", 1, { number: 16 }), les("a3", "ciara", "2026-11-17", "18:00", 1, { number: 17 }),
+    les("b1", "dan", "2026-11-03", "18:00", 1, { number: 4 }), les("b2", "dan", "2026-11-10", "18:00", 1, { number: 5 })];
+  const sts = [wk("2026-11-02", [cl(1, "IE7801", "2026-11-03", 12), cl(2, "IE7802", "2026-11-04".replace("04", "03"), 4)]),
+    wk("2026-11-09", [cl(1, "IE7801", "2026-11-10", 13), cl(2, "IE7802", "2026-11-10", 5)]),
+    wk("2026-11-16", [cl(1, "IE7801", "2026-11-17", 1, "T2 ")])];
+  const out = L.countIssues(sts, S, Ls);
+  assert.strictEqual(out.length, 1, JSON.stringify(out)); assert.strictEqual(out[0].sev, "count");
+  assert.ok(/Ciara: admin says term 2, lesson 1 of 20; your log says lesson 17 \(different since 3 Nov\)/.test(out[0].text), out[0].text);
+  T("lesson counts: admin restarting at \"T2 lesson 1\" while you're on lesson 17 is flagged, with how long they've differed; a student whose counts match isn't");
+  const iss = issues([cl(1, "IE7801", "2026-11-03", 12)].map(l => ({ ...l, date: "2026-11-03" })), S, Ls.slice(0, 1));
+  assert.strictEqual(iss.length, 0); T("…and a different lesson count is never a pay problem");
+}
 console.log("all money scenarios pass");

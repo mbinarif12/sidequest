@@ -36,7 +36,7 @@ const L = (() => {
       const type = (mid.match(/(Small Group|1v1 Class|Group Class|Trial class)\s*$/i) || [])[1] || "";
       lines.push({
         row: +m[1], label: mid.trim(), code,
-        pkgSize: ctr ? +ctr[1] : null, counter: ctr ? +ctr[2] : null,
+        pkgSize: ctr ? +ctr[1] : null, counter: ctr ? +ctr[2] : null, term: termOf(mid),
         type, trial: /trial/i.test(mid),
         date: dmyToISO(m[3]), time: m[4],
         duration: +m[5], hours: +m[6], rate: +m[7], subtotal: +m[8], teacher: m[9],
@@ -91,6 +91,8 @@ const L = (() => {
     return w.some(x => !GENERIC.test(x)) ? w : all;
   };
   const escRe = w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // "T2 Lesson(20)-1 …": admin's term number, when the line has one
+  const termOf = label => { const t = String(label || "").match(/^T(\d)\s/i); return t ? +t[1] : null; };
   // Match statement lines to logged lessons
   function matchStatement(p, students, lessons) {
     const inWeek = lessons.filter(l => l.date >= p.week.start && l.date <= p.week.end && PAID_KINDS.includes(l.kind));
@@ -247,6 +249,37 @@ const L = (() => {
   const periodName = (start, end) => { if (!start) return periodFor(end).name; const span = Math.round((parseISO(end) - parseISO(start)) / 864e5); return MONTHS[parseISO(addDays(start, Math.floor(span / 2))).getUTCMonth()]; };
   const nextPeriod = p => p.key.endsWith("-12") ? periodOfMonth(p.year + 1, 0) : periodOfMonth(p.year, +p.key.slice(5) );
 
+  // Lesson counts: admin's "Lesson(20)-9" against your lesson number, per student, using the latest email line for them.
+  // Doesn't change your pay, so it's listed separately, with how long the two have been different.
+  function countIssues(statements, students, lessons) {
+    const byStudent = {};
+    statements.filter(st => st.week && st.lines && st.lines.length).forEach(st => {
+      matchStatement({ week: st.week, lines: st.lines, totalHours: st.totalHours, totalAmount: st.totalAmount }, students, lessons).rows.forEach(r => {
+        if (!r.lesson || !r.lesson.studentId || r.line.counter == null) return;
+        (byStudent[r.lesson.studentId] = byStudent[r.lesson.studentId] || []).push({ st, line: r.line, lesson: r.lesson });
+      });
+    });
+    const same = x => x.lesson.kind === "class" && x.lesson.number != null && x.lesson.number !== "" && +x.lesson.number === x.line.counter;
+    const out = [];
+    Object.keys(byStudent).forEach(sid => {
+      const xs = byStudent[sid].sort((a, b) => (a.line.date + (a.line.time || "")).localeCompare(b.line.date + (b.line.time || "")));
+      const last = xs[xs.length - 1]; if (same(last)) return;
+      let i = xs.length - 1; while (i > 0 && !same(xs[i - 1])) i--; // start of the current run of differences
+      const term = termOf(last.line.label) || last.line.term;
+      const admin = `${term ? "term " + term + ", " : ""}lesson ${last.line.counter} of ${last.line.pkgSize}`;
+      const stu = students.find(s => s.id === sid) || {}, name = stu.name || sid, per = last.line.pkgSize, n = +last.lesson.number;
+      // Your package can span several of admin's terms (e.g. 40 lessons = 2 terms of 20): say it in admin's terms
+      const inTerms = n && per && +stu.pkgSize > per && +stu.pkgSize % per === 0
+        ? `term ${Math.ceil(n / per)}, lesson ${n - (Math.ceil(n / per) - 1) * per} of ${per}` : `lesson ${n}${stu.pkgSize ? " of " + stu.pkgSize : ""}`;
+      const mine = last.lesson.kind !== "class" ? `a ${last.lesson.kind === "demo" ? "trial" : last.lesson.kind === "noshow" ? "no-show" : last.lesson.kind} (no lesson number)`
+        : last.lesson.number == null || last.lesson.number === "" ? "no lesson number" : inTerms;
+      const day = d => `${+d.slice(8)} ${MONTHS[+d.slice(5, 7) - 1].slice(0, 3)}`;
+      out.push({ sev: "count", key: `N:${sid}|${last.line.date}|${last.line.counter}`, date: last.line.date, studentId: sid, lessonId: last.lesson.id,
+        admin: { counter: last.line.counter, pkgSize: last.line.pkgSize, term }, mine: last.lesson.number, adminText: admin, mineText: mine,
+        text: `${name}: admin says ${admin}; your log says ${mine}` + (i < xs.length - 1 ? ` (different since ${day(xs[i].line.date)})` : "") });
+    });
+    return out.sort((a, b) => a.text.localeCompare(b.text));
+  }
   // Problems that change what you're paid. Email cosmetics and lesson counters are left out on purpose.
   // Identifies a weekly-email line, so a manual override stays attached to it
   const lineKey = l => `${l.number || ""}|${l.date || ""}|${l.time || ""}|${l.code || ""}`;
@@ -265,6 +298,6 @@ const L = (() => {
     return out;
   }
 
-  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS };
+  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS };
 })();
 if (typeof module !== "undefined") module.exports = L;

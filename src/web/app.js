@@ -119,6 +119,9 @@ function issues() {
         ? { sev: "bad", text: `Payslip says ${eur(p.slip.gross)}, your lessons add up to ${eur(p.logged)}: ${eur(p.logged - p.slip.gross)} short` }
         : { sev: "warn", text: `Payslip says ${eur(p.slip.gross)}, ${eur(p.slip.gross - p.logged)} more than your lessons (${eur(p.logged)}). Usually a class or meeting that isn't in your log yet.` }].map(i => ({ ...i, key: "gross" })), p.slip.mismatchOk ? "Marked as fine (before reasons could be added)" : "");
   });
+  // Lesson counts: admin's "Lesson(20)-9" against yours (doesn't change pay, so it's listed last and never counted as a problem)
+  const counts = L.countIssues(S.statements, S.students, S.lessons);
+  if (counts.length) split({ key: "counts", counts: true, title: "Lesson counts" }, counts, "");
   return out;
 }
 // Being paid less is a problem (red); being paid more is only worth a check (amber)
@@ -250,7 +253,7 @@ function welcome() {
 }
 function vHome() {
   if (!S.students.length && !S.lessons.length) return welcome();
-  const ps = periods(), iss = issues(), nIss = issueCount(iss, "bad"), nChk = issueCount(iss, "warn"), nDone = iss.reduce((a, g) => a + g.handled.length, 0);
+  const ps = periods(), iss = issues(), nIss = issueCount(iss, "bad"), nChk = issueCount(iss, "warn"), nCnt = issueCount(iss, "count"), nDone = iss.reduce((a, g) => a + g.handled.length, 0);
   const due = ps.filter(p => p.status === "slip" || p.status === "due");
   const next = due[0] || ps[ps.length - 1];
   const after = next ? ps.find(p => p.key > next.key) : null;
@@ -273,9 +276,9 @@ function vHome() {
   }
   const side = `<div class="side">
     ${after ? `<div class="card tight"><span class="eyebrow">After that</span><div class="amt2">${eur(after.logged)}</div><div class="muted small">So far for ${fmtD(after.start)} – ${fmtD(after.end)} (${Math.round(after.weeks)} weeks) · due by ${fmtD(after.due)}</div></div>` : ""}
-    <button class="card status ${nIss ? "bad" : nChk ? "warn" : "good"}" data-act="issues" ${nIss || nChk || nDone ? "" : "disabled"}>
+    <button class="card status ${nIss ? "bad" : nChk ? "warn" : "good"}" data-act="issues" ${nIss || nChk || nCnt || nDone ? "" : "disabled"}>
       <span class="ico">${nIss || nChk ? ICON.alert : ICON.ok}</span>
-      <span class="grow"><b>${nIss ? `${nIss} pay problem${nIss > 1 ? "s" : ""}` : "No pay problems"}</b><br><span class="muted small">${nIss ? "Tap to see what doesn't match" : nChk ? `${nChk} thing${nChk > 1 ? "s" : ""} to check: paid more than you logged` : nDone ? `All clear · ${nDone} handled manually (tap to see)` : "Every lesson matches admin's emails"}</span></span>
+      <span class="grow"><b>${nIss ? `${nIss} pay problem${nIss > 1 ? "s" : ""}` : "No pay problems"}</b><br><span class="muted small">${nIss ? "Tap to see what doesn't match" : nChk ? `${nChk} thing${nChk > 1 ? "s" : ""} to check: paid more than you logged` : nDone ? `All clear · ${nDone} handled manually (tap to see)` : "Every lesson matches admin's emails"}${nCnt ? `<br><span class="muted small">${nCnt} student${nCnt > 1 ? "s'" : "'s"} lesson count differs from admin's</span>` : ""}</span></span>
     </button></div>`;
   const earned = sum(ps, p => p.logged), paid = sum(ps.filter(p => p.status === "paid"), p => p.slip.gross ?? p.logged);
   const strip = ps.slice(-6).map(p => {
@@ -660,9 +663,9 @@ function issuesDlg() {
   const handledLi = i => `<li class="handled">${pill("", "Handled manually")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}<s>${esc(i.text)}</s>
     <div class="why">${esc(i.ovr.reason)}${i.ovr.amount != null && i.ovr.amount !== "" ? ` · counts as <b>${eur(+i.ovr.amount)}</b>` : ""}${i.ovr.at ? ` · ${fmtD(i.ovr.at.slice(0, 10), { day: "numeric", month: "short" })}` : ""}
     <button class="link" data-act="ovrundo" data-k="${esc(i.okey)}">Undo</button></div></li>`;
-  openDlg(`<h2>Pay check</h2><p class="muted small">Only things that change what you're paid. <span class="pill bad">Problem</span> means you could be paid less than you should; <span class="pill warn">Paid more</span> is just worth a look (often something not in your log yet).</p>
-    ${g.length ? g.map(x => `<div class="grp"><div class="row-b"><b>${esc(x.title)}</b><span class="acts">${x.stmt && x.list.length ? `<button class="btn ghost" data-act="draft" data-id="${x.key}">Draft email</button>` : ""}</span></div>
-      <ul>${x.list.map(i => `<li>${i.sev === "warn" ? pill("warn", "Paid more") : pill("bad", "Problem")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}${esc(i.text)}${i.lessonId ? ` <button class="link" data-act="openlesson" data-lid="${i.lessonId}">Open lesson</button>` : ""}${i.line && !i.matched ? ` <button class="link" data-act="fromline" data-g="${esc(x.key)}" data-i="${x.list.indexOf(i)}">Add it to my lessons</button>` : ""} <button class="link" data-act="ovr" data-k="${esc(i.okey)}">Handle manually</button></li>`).join("")}${x.handled.map(handledLi).join("")}</ul></div>`).join("") : `<p class="empty">Nothing to look at.</p>`}
+  openDlg(`<h2>Pay check</h2><p class="muted small">Only things that change what you're paid. <span class="pill bad">Problem</span> means you could be paid less than you should; <span class="pill warn">Paid more</span> is just worth a look (often something not in your log yet). <span class="pill">Lesson count</span> means admin numbers a student's lessons differently from you: it doesn't change this week's pay, but it decides when their package (and your work) ends.</p>
+    ${g.length ? g.map(x => `<div class="grp"><div class="row-b"><b>${esc(x.title)}</b><span class="acts">${(x.stmt || x.counts) && x.list.length ? `<button class="btn ghost" data-act="draft" data-id="${x.key}">Draft email</button>` : ""}</span></div>
+      <ul>${x.list.map(i => `<li>${i.sev === "count" ? pill("", "Lesson count") : i.sev === "warn" ? pill("warn", "Paid more") : pill("bad", "Problem")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}${esc(i.text)}${i.lessonId ? ` <button class="link" data-act="openlesson" data-lid="${i.lessonId}">Open lesson</button>` : ""}${i.line && !i.matched ? ` <button class="link" data-act="fromline" data-g="${esc(x.key)}" data-i="${x.list.indexOf(i)}">Add it to my lessons</button>` : ""} <button class="link" data-act="ovr" data-k="${esc(i.okey)}">Handle manually</button></li>`).join("")}${x.handled.map(handledLi).join("")}</ul></div>`).join("") : `<p class="empty">Nothing to look at.</p>`}
     <div class="acts end"><button class="btn" data-act="close">Close</button></div>`);
 }
 function ovrDlg(okey) {
@@ -675,6 +678,13 @@ function ovrDlg(okey) {
 }
 function draftDlg(id) {
   const g = issues().find(x => x.key === id); if (!g) return;
+  if (g.counts) {
+    const lines = g.list.map(i => { const s = stu(i.studentId);
+      return `- ${s ? s.name : ""}: your email of ${fmtD(i.date)} has ${i.adminText}; by my records it was ${i.mine != null && i.mine !== "" ? i.mineText : "not a numbered lesson"}.`; }).join("\n");
+    const text = `Hi ${PROFILE.adminName || "there"},\n\nI went through the lesson numbers in the weekly wages emails and some don't match my records:\n\n${lines}\n\nCould you check these so the packages end at the right time? Happy to send my class log if that helps.\n\nThanks,\n${PROFILE.teacherName || ""}`;
+    return openDlg(`<h2>Email to admin</h2><p class="muted small">Copy this into your email. Nothing is sent from here.</p><textarea id="dtext" rows="14">${esc(text)}</textarea>
+      <div class="acts end"><button class="btn ghost" data-act="issues">Back</button><button class="btn primary" data-act="copy">Copy text</button></div>`);
+  }
   const text = `Hi ${PROFILE.adminName || "there"},\n\nI checked the weekly wages for ${g.title.replace("Week of ", "")} against my records and found:\n\n${g.list.map(i => "- " + (i.date ? fmtD(i.date) + ": " : "") + i.text).join("\n")}\n\nCould you take a look when you get a chance?\n\nThanks,\n${(PROFILE.teacherName || "").split(" ")[0] || ""}`;
   openDlg(`<h2>Email to admin</h2><p class="muted small">Copy this into your email. Nothing is sent from here.</p><textarea id="dtext" rows="12">${esc(text)}</textarea>
     <div class="acts end"><button class="btn ghost" data-act="issues">Back</button><button class="btn primary" data-act="copy">Copy text</button></div>`);
