@@ -298,6 +298,57 @@ const L = (() => {
     return out;
   }
 
-  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS };
+  // ---- Stats ----
+  // Which bar a piece of work goes in: Maths, Applied Maths, or other work (trials, meetings, reports…)
+  const WORK_KINDS = ["demo", "meeting", "reports", "prep", "other"];
+  const groupOf = (l, s) => !s || WORK_KINDS.includes(l.kind) ? "other" : /applied/i.test(s.subject || "") ? "applied" : "maths";
+  const GROUPS = ["applied", "maths", "other"]; // bottom to top in the stacked bars
+  // Hours and money taught per week, split by group. Cancelled classes don't count; no-shows do (you're paid for them).
+  function weeklyTotals(lessons, students, firstMonday, n, sid) {
+    const byId = {}; students.forEach(s => byId[s.id] = s);
+    const out = []; for (let i = 0; i < n; i++) { const start = addDays(firstMonday, 7 * i); out.push({ start, end: addDays(start, 6), h: 0, eur: 0, g: { maths: { h: 0, eur: 0 }, applied: { h: 0, eur: 0 }, other: { h: 0, eur: 0 } }, items: [] }); }
+    const last = addDays(firstMonday, 7 * n - 1);
+    lessons.forEach(l => {
+      if (l.kind === "cancelled" || !l.date || l.date < firstMonday || l.date > last || (sid && l.studentId !== sid)) return;
+      const w = out[Math.floor((parseISO(l.date) - parseISO(firstMonday)) / (7 * 864e5))], g = w.g[groupOf(l, byId[l.studentId])];
+      const h = +l.hours || 0, e = amountOf(l);
+      g.h = round2(g.h + h); g.eur = round2(g.eur + e); w.h = round2(w.h + h); w.eur = round2(w.eur + e); w.items.push(l);
+    });
+    return out;
+  }
+  // The usual gap between a student's classes: the median of the gaps between their recent class dates (default a week)
+  function typicalGap(dates) {
+    const d = [...new Set(dates)].sort().slice(-7), gaps = [];
+    for (let i = 1; i < d.length; i++) gaps.push(Math.round((parseISO(d[i]) - parseISO(d[i - 1])) / 864e5));
+    if (!gaps.length) return 7;
+    gaps.sort((a, b) => a - b); const m = gaps.length % 2 ? gaps[(gaps.length - 1) / 2] : Math.round((gaps[gaps.length / 2 - 1] + gaps[gaps.length / 2]) / 2);
+    return Math.min(14, Math.max(2, m));
+  }
+  // Lessons left in a package that aren't booked yet, placed at the student's usual gap after their last class (never before tomorrow)
+  function estimateRest(o) {
+    const out = []; if (!(o.count > 0) || !o.after) return out;
+    let d = o.after;
+    while (out.length < o.count) { d = addDays(d, o.gap); if (d > o.today) out.push({ studentId: o.studentId, date: d, hours: o.hours, rate: o.rate, amount: round2(o.hours * o.rate), from: "est" }); }
+    return out;
+  }
+  // Money still to come, grouped by the payday it lands on: taught but not paid, booked in the calendar, estimated
+  function byPayday(items) {
+    const m = {};
+    items.forEach(i => {
+      const per = i.due ? null : periodFor(i.date), due = i.due || per.due;
+      const p = m[due] = m[due] || { due, name: i.pname || per.name, taught: 0, booked: 0, est: 0, items: [] };
+      p[i.from] = round2(p[i.from] + i.amount); p.items.push(i);
+    });
+    return Object.values(m).sort((a, b) => a.due.localeCompare(b.due)).map(p => ({ ...p, total: round2(p.taught + p.booked + p.est) }));
+  }
+  // A round top for a chart axis, and the steps up to it
+  function niceScale(max, steps = 4) {
+    if (!(max > 0)) return { top: steps, ticks: [...Array(steps + 1).keys()] };
+    const raw = max / steps, mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+    const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+    const n = Math.ceil(max / step - 1e-9); return { top: round2(step * n), ticks: [...Array(n + 1).keys()].map(i => round2(i * step)) };
+  }
+
+  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS, groupOf, GROUPS, weeklyTotals, typicalGap, estimateRest, byPayday, niceScale };
 })();
 if (typeof module !== "undefined") module.exports = L;

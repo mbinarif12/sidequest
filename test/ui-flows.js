@@ -133,6 +133,59 @@ const T = s => console.log("✓ " + s);
     T("a paid-but-cancelled line says so, needs a reason to handle, and saves the amount you set");
     await pg.close();
 
+    // Stats: numbers add up, every chart follows the student you pick, taps show details
+    pg = await open("Stats");
+    const money = t => +t.replace(/[^\d.]/g, "");
+    const kpi = async k => money(await pg.locator(".kpi", { hasText: k }).locator("b").innerText());
+    const [kT, kB, kE] = [await kpi("not paid"), await kpi("Booked in calendar"), await kpi("Estimated")];
+    const inAll = money((await pg.locator(".card", { hasText: "Money still to come" }).locator(".row-b .muted").first().innerText()).split("·")[1]);
+    assert.ok(Math.abs(kT + kB + kE - inAll) < 0.01, `${kT}+${kB}+${kE} = ${inAll}`);
+    const exp = await pg.evaluate(() => { const r = { trial: 35, other: 20, class: 35 }; let b = 0; CAL.planned.filter(p => !p.lessonId && p.date >= TODAY).forEach(p => b += p.hours * (p.kind === "demo" ? 35 : p.kind ? 20 : 35)); return Math.round(b * 100) / 100; });
+    assert.strictEqual(kB, exp); T(`stats: taught-not-paid + booked + estimated = the "in all" total (€${inAll}); booked = your calendar's future classes × rate (€${exp})`);
+    const payTot = await pg.evaluate(() => [...document.querySelectorAll("[data-act=dashpay]")].length);
+    for (let i = 0; i < payTot; i++) {
+      await pg.locator("[data-act=dashpay]").nth(i).click(); await pg.waitForTimeout(80);
+      const head = money((await pg.locator(".dsel b").first().innerText()).split("·").pop());
+      const rows = await pg.locator(".dsel li .num").allInnerTexts();
+      assert.ok(Math.abs(rows.reduce((a, t) => a + money(t), 0) - head) < 0.01, "a payday's students add up to its total");
+    }
+    T(`stats: each of the ${payTot} paydays splits into students that add up to its total`);
+    // A week: tap the last bar, its classes match the log
+    await pg.locator("[data-act=dashwk]").last().click(); await pg.waitForTimeout(80);
+    const wkK = await pg.locator("[data-act=dashwk].on").getAttribute("data-k");
+    const wkExp = await pg.evaluate(ws => { const we = L.addDays(ws, 6); const ls = S.lessons.filter(l => l.date >= ws && l.date <= we && l.kind !== "cancelled"); return [ls.length, ls.reduce((a, l) => a + L.amountOf(l), 0)]; }, wkK);
+    assert.strictEqual(await pg.locator(".card", { hasText: "Taught each week" }).locator(".dsel li").count(), wkExp[0]);
+    assert.match(await pg.locator(".card", { hasText: "Taught each week" }).locator(".dsel b").first().innerText(), new RegExp("€" + wkExp[1].toFixed(2)));
+    T("stats: tapping a week lists exactly that week's logged work (skipped classes left out) with the right total");
+    await pg.click("[data-act=dashunit][data-k=h]"); await pg.waitForTimeout(80);
+    assert.match(await pg.locator(".card", { hasText: "Taught each week" }).locator(".gl span").last().innerText(), / h$/); T("stats: the Hours switch redraws the weekly bars in hours");
+    // Pick one student
+    const nDays = await pg.locator("[data-act=dashday]").count();
+    await pg.click("[data-act=dashsid][data-sid=tom]"); await pg.waitForTimeout(100);
+    assert.strictEqual(await pg.locator("[data-act=dashsid][data-sid=tom]").getAttribute("aria-pressed"), "true");
+    assert.ok(await pg.locator("[data-act=dashday]").count() < nDays, "fewer days light up");
+    await pg.locator("[data-act=dashwk]").last().click().catch(() => {}); await pg.waitForTimeout(80);
+    const who = await pg.locator(".card", { hasText: "Taught each week" }).locator(".dsel li b").allInnerTexts();
+    assert.ok(who.length && who.every(n => n === "Tom"), who.join());
+    const tomEst = await kpi("Estimated");
+    const tomExp = await pg.evaluate(() => { const s = stu("tom"), left = packageInfo(s).left, bk = CAL.planned.filter(p => p.studentId === "tom" && !p.lessonId && !p.kind && p.date >= TODAY).length; return Math.max(0, left - bk) * (+s.hours || 1) * 35; });
+    assert.strictEqual(tomEst, tomExp); T(`stats: picking Tom filters every chart to Tom; his estimate = lessons left not booked × his class (€${tomExp})`);
+    await pg.click("text=Show all students"); await pg.waitForTimeout(80);
+    assert.strictEqual(await pg.locator("[data-act=dashsid][data-sid='']").getAttribute("aria-pressed"), "true"); T("stats: Show all students clears the filter");
+    // A day, then open it in the calendar
+    const d0 = await pg.locator("[data-act=dashday]").first().getAttribute("data-k");
+    await pg.locator("[data-act=dashday]").first().click(); await pg.waitForTimeout(80);
+    const dayN = await pg.evaluate(d => S.lessons.filter(l => l.date === d && l.kind !== "cancelled").length, d0);
+    assert.strictEqual(await pg.locator(".card", { hasText: "Teaching calendar" }).locator(".dsel li").count(), dayN);
+    await pg.locator(".card", { hasText: "Teaching calendar" }).locator("[data-act=dashcal]").click(); await pg.waitForTimeout(200);
+    assert.strictEqual(await pg.evaluate(() => [view, weekStart].join()), ["lessons", await pg.evaluate(d => L.mondayOf(d), d0)].join());
+    T("stats: tapping a day lists that day's classes; Open in Calendar goes to that week");
+    // No calendar: still draws, says why
+    await pg.evaluate(() => { CAL.error = "No access"; view = "stats"; render(); }); await pg.waitForTimeout(80);
+    assert.match(await pg.locator(".kpi", { hasText: "Booked in calendar" }).innerText(), /not connected/); assert.strictEqual(await kpi("Estimated"), 0);
+    T("stats: without calendar access nothing is guessed, and it says the calendar isn't connected");
+    await pg.close();
+
     const errs = []; for (const p of ctx.pages()) errs.push(...p.errs);
     assert.strictEqual(errs.length, 0, errs.join("\n"));
     console.log("all browser flows pass");

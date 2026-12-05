@@ -18,6 +18,7 @@ jobs:
       - run: node test/server.test.js
       - run: node test/calendar.test.js
       - run: node test/money.test.js
+      - run: node test/stats.test.js
       - run: SQ_RELEASE=1 node test/server.test.js
       - run: SQ_RELEASE=1 node test/calendar.test.js
   deploy:

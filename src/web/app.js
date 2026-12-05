@@ -227,8 +227,10 @@ function render() {
   const main = $("#main");
   if (loadErr) { main.innerHTML = `<div class="card empty">SideQuest couldn't read your Sheet. ${esc(loadErr)}<br><button class="btn" data-act="reload">Try again</button></div>`; return; }
   if (!loaded) { main.innerHTML = `<p class="muted">Loading your classes, payslips and calendar…</p><div class="loading"><div class="sk big"></div><div class="sk"></div><div class="sk"></div></div>`; return; }
-  main.innerHTML = ({ home: vHome, lessons: vLessons, students: vStudents, payslips: vPayslips, claim: vClaim, profile: vProfile })[view]();
+  const tp = $("#tip"); if (tp) tp.hidden = true;
+  main.innerHTML = ({ home: vHome, stats: vStats, lessons: vLessons, students: vStudents, payslips: vPayslips, claim: vClaim, profile: vProfile })[view]();
   applyTheme(); growAll(main);
+  if (view === "stats") { const w = $("#hmwrap"), t = w && w.querySelector(".hm.today"); if (w && t) w.scrollLeft = Math.max(0, t.offsetLeft - w.clientWidth + 120); }
   if (loaded) setTimeout(ensurePackageTodos, 0);
 }
 const ICON = {
@@ -287,7 +289,7 @@ function vHome() {
   }).join("");
   const up = upcoming(4), allTd = todos(), td = allTd.slice(0, 8);
   return `<section class="split2">${hero}${side}</section>
-  <section class="card"><div class="row-b"><h2>Pay periods</h2><div class="muted small">Earned ${eur(earned)} · Paid ${eur(paid)} · <b class="ink">Owed ${eur(earned - paid)}</b></div></div>
+  <section class="card"><div class="row-b"><h2>Pay periods</h2><div class="muted small"><button class="link" data-act="nav" data-v="stats">See stats</button> · Earned ${eur(earned)} · Paid ${eur(paid)} · <b class="ink">Owed ${eur(earned - paid)}</b></div></div>
     <div class="periods">${strip}</div></section>
   <section class="split3">
     <div class="card"><div class="row-b"><h2>Coming up</h2><button class="link" data-act="nav" data-v="lessons">Open calendar</button></div>
@@ -789,6 +791,138 @@ document.addEventListener("change", e => {
 // ---- Events ----
 let delArm = null;
 function armDelete(t, key) { if (delArm === key) { delArm = null; return true; } delArm = key; t.textContent = "Click again to delete"; setTimeout(() => { if (delArm === key) { delArm = null; t.textContent = "Delete"; } }, 3000); return false; }
+// ---- Stats: what you taught, and the money still to come ----
+let dash = { sid: "", unit: "eur", off: 0, day: "", wk: "", pay: "" };
+const GROUP_NAME = { maths: "Maths", applied: "Applied Maths", other: "Other work" };
+const SRC_NAME = { taught: "Taught, not paid yet", booked: "Booked", est: "Estimated" };
+function schoolYear() {
+  const y = +TODAY.slice(0, 4), y0 = +TODAY.slice(5, 7) >= 9 ? y : y - 1;
+  return { start: L.mondayOf(`${y0}-09-01`), end: `${y0 + 1}-08-31`, label: `${y0}/${String(y0 + 1).slice(2)}` };
+}
+function dashData() {
+  const sid = dash.sid, mine = x => !sid || x.studentId === sid;
+  // Taught but not paid yet: on the payday of its own pay period (a payslip's dates win)
+  const taught = [];
+  periods().filter(p => p.status !== "paid").forEach(p => p.lessons.filter(mine).forEach(l => taught.push({ ...l, amount: L.amountOf(l), from: "taught", due: p.due, pname: p.name })));
+  const live = CAL.error ? [] : CAL.planned.filter(p => !p.lessonId && p.date >= TODAY);
+  const booked = live.filter(mine).map(p => { const rate = rateFor(p.kind || "class", p.date, p.studentId); return { ...p, rate, amount: L.round2((+p.hours || 0) * rate), from: "booked" }; });
+  // Estimated: lessons left in a package that aren't booked yet, at the student's usual gap
+  const est = [];
+  if (!CAL.error) S.students.filter(s => s.active && s.pkgSize && mine({ studentId: s.id })).forEach(s => {
+    const info = packageInfo(s); if (!info) return;
+    const bk = live.filter(p => p.studentId === s.id && !p.kind).map(p => p.date).sort();
+    const rest = info.left - bk.length; if (rest <= 0) return;
+    const past = S.lessons.filter(l => l.studentId === s.id && l.kind === "class").sort((a, b) => a.date.localeCompare(b.date));
+    const lastPast = past.length ? past[past.length - 1] : null;
+    if (!bk.length && (!lastPast || lastPast.date < L.addDays(TODAY, -28))) return; // nothing booked and no class for 4 weeks: paused, so don't guess
+    const after = bk.length ? bk[bk.length - 1] : lastPast.date;
+    est.push(...L.estimateRest({ studentId: s.id, after, gap: L.typicalGap([...past.map(l => l.date), ...bk]), count: rest, hours: +s.hours || +(lastPast && lastPast.hours) || 1, rate: rateFor("class", after, s.id), today: TODAY }));
+  });
+  return { taught, booked, est, pays: L.byPayday([...taught, ...booked, ...est]) };
+}
+const fmtU = (u, n, axis) => u === "h" ? `${+(+n).toFixed(axis ? 1 : 2)} h` : axis ? "€" + Math.round(n).toLocaleString("en-IE") : eur(n);
+function barChart(cols, unit, label) {
+  const sc = L.niceScale(Math.max(0, ...cols.map(c => c.total)));
+  const grid = sc.ticks.map(t => `<div class="gl" style="bottom:${t / sc.top * 100}%"><span>${fmtU(unit, t, true)}</span></div>`).join("");
+  const col = (c, i) => {
+    const showVal = c.total > 0 && (c.on || i === cols.length - 1 || c.label2);
+    const inner = `${showVal ? `<span class="bc-val">${fmtU(unit, c.total, true)}</span>` : ""}<span class="bc-stack" style="height:${c.total / sc.top * 100}%">${c.segs.filter(s => s.v > 0).map(s => `<i class="${s.cls}" style="flex-grow:${s.v}"></i>`).join("")}</span>`;
+    return c.total > 0 ? `<button class="bc-col${c.on ? " on" : ""}" data-act="${c.act}" data-k="${esc(c.key)}" data-tip="${esc(c.tip)}" aria-label="${esc(c.tip.replace(/\n/g, ", "))}" aria-pressed="${!!c.on}">${inner}</button>`
+      : `<div class="bc-col none" data-tip="${esc(c.tip)}" aria-label="${esc(c.tip)}"></div>`;
+  };
+  return `<div class="bc" role="group" aria-label="${esc(label)}"><div class="bc-plot">${grid}<div class="bc-cols">${cols.map(col).join("")}</div></div>
+    <div class="bc-x" aria-hidden="true">${cols.map(c => `<span class="${c.major ? "m" : ""}">${esc(c.label)}</span>`).join("")}</div></div>`;
+}
+const tableView = (head, rows) => `<details class="tv"><summary>Show as table</summary><div class="xl"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => `<td class="${i ? "num" : ""}">${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+function itemLine(i) {
+  const s = stu(i.studentId), what = i.kind && i.kind !== "class" ? KINDS[i.kind] || i.label : subjectName(s?.subject) + (i.number ? ` · lesson ${i.number}${s?.pkgSize ? " of " + s.pkgSize : ""}` : "");
+  const who = s ? s.name : (i.label || KINDS[i.kind] || "Other work");
+  return `<li><span class="muted nowrap">${fmtD(i.date, { weekday: "short", day: "numeric", month: "short" })}</span><span class="grow"><b>${esc(who)}</b> · ${esc(what)} · ${hrs(i.hours)}</span>${i.from && i.from !== "taught" ? `<span class="src ${i.from}">${SRC_NAME[i.from]}</span>` : ""}<span class="num b">${eur(i.amount ?? L.amountOf(i))}</span></li>`;
+}
+function vStats() {
+  if (!S.students.length && !S.lessons.length) return welcome();
+  const sid = dash.sid, mine = x => !sid || x.studentId === sid, yr = schoolYear(), D = dashData();
+  const yearLs = S.lessons.filter(l => l.kind !== "cancelled" && l.date >= yr.start && l.date <= TODAY && mine(l));
+  // Filter: every chart shows only the student you pick
+  const shown = S.students.filter(s => isCurrent(s) || S.lessons.some(l => l.studentId === s.id && l.date >= yr.start)).sort((a, b) => (isCurrent(b) - isCurrent(a)) || a.name.localeCompare(b.name));
+  const fil = `<div class="dfil" role="group" aria-label="Show one student"><button class="dchip${sid ? "" : " on"}" data-act="dashsid" data-sid="" aria-pressed="${!sid}">All students</button>${shown.map(s => `<button class="dchip ${subjectColor(s.subject)}${sid === s.id ? " on" : ""}" data-act="dashsid" data-sid="${esc(s.id)}" aria-pressed="${sid === s.id}"><i></i>${esc(s.name)}${shown.filter(x => x.name === s.name).length > 1 ? ` · ${esc(subjectName(s.subject))}` : ""}</button>`).join("")}</div>`;
+  const tot = a => sum(a, i => i.amount), lastBk = D.booked.map(i => i.date).sort().pop();
+  const kpis = `<div class="kpis">
+    <div class="kpi"><span class="k">Taught ${yr.label}</span><b>${eur(sum(yearLs, L.amountOf))}</b><span class="s">${hrs(sum(yearLs, l => +l.hours || 0))} since ${fmtD(yr.start < (yearLs[0]?.date || TODAY) ? yearLs.map(l => l.date).sort()[0] || TODAY : yr.start)}</span></div>
+    <div class="kpi"><span class="k">Taught, not paid yet</span><b>${eur(tot(D.taught))}</b><span class="s">${D.taught.length} item${D.taught.length === 1 ? "" : "s"} waiting for payday</span></div>
+    <div class="kpi"><span class="k">Booked in calendar</span><b>${eur(tot(D.booked))}</b><span class="s">${CAL.error ? "Calendar not connected" : D.booked.length ? `${D.booked.length} to come, up to ${fmtD(lastBk)}` : "Nothing booked"}</span></div>
+    <div class="kpi est"><span class="k">Estimated, rest of packages</span><b>${eur(tot(D.est))}</b><span class="s">${D.est.length} lesson${D.est.length === 1 ? "" : "s"} not booked yet</span></div></div>`;
+
+  // Weekly bars: 12 weeks, Applied / Maths / other work, hours or money
+  const u = dash.unit === "h" ? "h" : "eur", endMon = L.addDays(L.mondayOf(TODAY), -84 * dash.off), firstMon = L.addDays(endMon, -77);
+  const wk = L.weeklyTotals(S.lessons, S.students, firstMon, 12, sid);
+  const firstEver = S.lessons.map(l => l.date).sort()[0] || TODAY;
+  const wcols = wk.map((w, i) => {
+    const v = g => u === "h" ? w.g[g].h : w.g[g].eur, major = i === 0 || w.start.slice(5, 7) !== wk[i - 1].start.slice(5, 7);
+    const tip = `Week of ${fmtD(w.start)}\n` + L.GROUPS.slice().reverse().filter(g => w.g[g].h).map(g => `${GROUP_NAME[g]}: ${hrs(w.g[g].h)} · ${eur(w.g[g].eur)}`).join("\n") + (w.h ? `\nTotal: ${hrs(w.h)} · ${eur(w.eur)}` : "Nothing taught");
+    return { key: w.start, label: major ? fmtD(w.start) : String(+w.start.slice(8)), major, total: u === "h" ? w.h : w.eur, on: dash.wk === w.start, act: "dashwk", tip, segs: L.GROUPS.map(g => ({ cls: "g-" + g, v: v(g) })) };
+  });
+  const selW = wk.find(w => w.start === dash.wk);
+  const weekCard = `<section class="card"><div class="row-b"><h2>Taught each week</h2><div class="seg sm" role="group" aria-label="Show"><button class="${u === "eur" ? "on" : ""}" data-act="dashunit" data-k="eur" aria-pressed="${u === "eur"}">Money</button><button class="${u === "h" ? "on" : ""}" data-act="dashunit" data-k="h" aria-pressed="${u === "h"}">Hours</button></div></div>
+    <div class="ctl"><div class="lgd">${L.GROUPS.map(g => `<span><i class="g-${g}"></i>${GROUP_NAME[g]}</span>`).join("")}</div>
+      <div class="dfil">${firstMon > L.mondayOf(firstEver) ? `<button class="btn small-b" data-act="dashoff" data-n="1">‹ Earlier</button>` : ""}<span class="muted small">${fmtD(firstMon)} – ${fmtD(L.addDays(endMon, 6))}</span>${dash.off ? `<button class="btn small-b" data-act="dashoff" data-n="-1">Later ›</button>` : ""}</div></div>
+    ${barChart(wcols, u, "Taught each week")}
+    ${selW ? `<div class="dsel"><div class="row-b"><b>Week of ${fmtD(selW.start)} · ${hrs(selW.h)} · ${eur(selW.eur)}</b><button class="link" data-act="dashcal" data-k="${selW.start}">Open in Calendar</button></div><ul>${selW.items.slice().sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time)).map(itemLine).join("")}</ul></div>` : `<p class="muted small">Tap a week to see its classes.</p>`}
+    ${tableView(["Week of", ...L.GROUPS.map(g => GROUP_NAME[g]), "Total"], wk.map(w => [fmtD(w.start), ...L.GROUPS.map(g => w.g[g].h ? `${hrs(w.g[g].h)} · ${eur(w.g[g].eur)}` : "–"), `${hrs(w.h)} · ${eur(w.eur)}`]))}</section>`;
+
+  // Money still to come, by payday
+  const pcols = D.pays.map(p => ({ key: p.due, label: fmtD(p.due), major: true, total: p.total, on: dash.pay === p.due, act: "dashpay",
+    tip: `Paid by ${fmtD(p.due)} (${p.name})\n${["taught", "booked", "est"].filter(k => p[k]).map(k => `${SRC_NAME[k]}: ${eur(p[k])}`).join("\n")}\nTotal: ${eur(p.total)}`,
+    segs: [{ cls: "s-taught", v: p.taught }, { cls: "s-booked", v: p.booked }, { cls: "s-est", v: p.est }] }));
+  const selP = D.pays.find(p => p.due === dash.pay);
+  const perStu = p => { const m = {}; p.items.forEach(i => { const k = i.studentId || "_w"; const r = m[k] = m[k] || { sid: i.studentId, taught: 0, booked: 0, est: 0 }; r[i.from] = L.round2(r[i.from] + i.amount); }); return Object.values(m).sort((a, b) => (b.taught + b.booked + b.est) - (a.taught + a.booked + a.est)); };
+  const payCard = `<section class="card"><div class="row-b"><h2>Money still to come</h2><span class="muted small">By payday · ${eur(tot([...D.taught, ...D.booked, ...D.est]))} in all</span></div>
+    <div class="lgd"><span><i class="s-taught"></i>Taught, not paid yet</span><span><i class="s-booked"></i>Booked in your calendar</span><span><i class="s-est"></i>Estimated: rest of each package at the usual weekly slot</span></div>
+    ${pcols.length ? barChart(pcols, "eur", "Money still to come, by payday") : `<p class="empty">Nothing waiting to be paid${CAL.error ? " (connect your calendar to see booked classes)" : ""}.</p>`}
+    ${selP ? `<div class="dsel"><div class="row-b"><b>Paid by ${fmtD(selP.due, { weekday: "short", day: "numeric", month: "long" })} · ${selP.name} · ${eur(selP.total)}</b></div><ul>${perStu(selP).map(r => { const s = stu(r.sid); return `<li><span class="grow">${s ? `<button class="link" data-act="dashsid" data-sid="${esc(s.id)}">${esc(s.name)}</button>` : "<b>Other work</b>"}</span><span class="muted small">${["taught", "booked", "est"].filter(k => r[k]).length > 1 ? ["taught", "booked", "est"].filter(k => r[k]).map(k => `${SRC_NAME[k].split(",")[0]} ${eur(r[k])}`).join(" · ") : SRC_NAME[["taught", "booked", "est"].find(k => r[k])]}</span><span class="num b">${eur(r.taught + r.booked + r.est)}</span></li>`; }).join("")}</ul></div>`
+      : pcols.length ? `<p class="muted small">Tap a payday to see who it comes from.</p>` : ""}
+    ${D.est.length ? `<p class="muted small">Estimates assume each student keeps their usual gap between classes until their package ends. Booked classes come straight from your calendar.</p>` : ""}
+    ${pcols.length ? tableView(["Payday", "Taught, not paid", "Booked", "Estimated", "Total"], D.pays.map(p => [`${fmtD(p.due)} (${p.name})`, eur(p.taught), eur(p.booked), eur(p.est), `<b>${eur(p.total)}</b>`])) : ""}</section>`;
+
+  // Teaching calendar: one square a day for the school year
+  const days = {}; const put = (d, i, src) => { const x = days[d] = days[d] || { h: 0, eur: 0, src: "", items: [] }; x.items.push({ ...i, from: src }); if (src === "taught") { x.h = L.round2(x.h + (+i.hours || 0)); x.eur = L.round2(x.eur + L.amountOf(i)); } else if (!x.src || src === "booked") x.src = src; };
+  S.lessons.filter(l => l.kind !== "cancelled" && l.date >= yr.start && l.date <= yr.end && mine(l)).forEach(l => put(l.date, l, "taught"));
+  [...D.booked, ...D.est].filter(i => i.date <= yr.end).forEach(i => put(i.date, i, i.from));
+  const lv = h => !h ? 0 : h <= 1 ? 1 : h <= 2 ? 2 : h <= 3.5 ? 3 : 4;
+  let cells = "", d = yr.start, prevM = yr.start.slice(0, 7);
+  const DL = ["Mon", "", "Wed", "", "Fri", "", "Sun"];
+  cells += `<span class="ml"></span>` + DL.map(x => `<span class="dl">${x}</span>`).join("");
+  while (d <= yr.end) {
+    const m = L.addDays(d, 6).slice(0, 7); // a month is labelled on the week its 1st falls in
+    cells += `<span class="ml">${m !== prevM && m + "-01" <= yr.end ? esc(fmtD(m + "-01", { month: "short" })) : ""}</span>`; prevM = m;
+    for (let k = 0; k < 7; k++, d = L.addDays(d, 1)) {
+      const x = days[d], cls = `hm l${x ? lv(x.h) : 0}${x && !x.h && x.src === "booked" ? " bk" : ""}${x && !x.h && x.src === "est" ? " es" : ""}${d === TODAY ? " today" : ""}${dash.day === d ? " on" : ""}${d > yr.end ? " pad" : ""}`;
+      const tip = `${fmtD(d, { weekday: "short", day: "numeric", month: "short" })}\n` + (x ? [x.h ? `Taught ${hrs(x.h)} · ${eur(x.eur)}` : "", ...["booked", "est"].map(s => { const n = x.items.filter(i => i.from === s); return n.length ? `${SRC_NAME[s]}: ${n.length} · ${eur(sum(n, i => i.amount))}` : ""; })].filter(Boolean).join("\n") : "Nothing");
+      cells += x ? `<button class="${cls}" data-act="dashday" data-k="${d}" data-tip="${esc(tip)}" aria-label="${esc(tip.replace(/\n/g, ", "))}"></button>` : `<span class="${cls}" ${d === TODAY ? `data-tip="${esc("Today\nNothing")}"` : ""}></span>`;
+    }
+  }
+  const selD = dash.day && days[dash.day];
+  const calCard = `<section class="card"><div class="row-b"><h2>Teaching calendar ${yr.label}</h2><span class="muted small">Stronger colour = more hours that day</span></div>
+    <div class="hmwrap" id="hmwrap"><div class="hmgrid" role="group" aria-label="Hours taught each day">${cells}</div></div>
+    <div class="lgd"><span>Less <i class="hm l1"></i><i class="hm l2"></i><i class="hm l3"></i><i class="hm l4"></i> More</span><span><i class="hm bk"></i>Booked</span><span><i class="hm es"></i>Estimated</span><span><i class="hm today" style="outline-offset:0"></i>Today</span></div>
+    ${selD ? `<div class="dsel"><div class="row-b"><b>${fmtD(dash.day, { weekday: "long", day: "numeric", month: "long" })}</b><button class="link" data-act="dashcal" data-k="${dash.day}">Open in Calendar</button></div><ul>${selD.items.slice().sort((a, b) => String(a.time || "").localeCompare(String(b.time || ""))).map(itemLine).join("")}</ul></div>` : `<p class="muted small">Tap a day to see what you taught (or have booked).</p>`}</section>`;
+
+  const who = sid ? stu(sid) : null;
+  return `<section class="card"><div class="row-b"><h2>Stats${who ? ` · ${esc(who.name)}` : ""}</h2>${who ? `<button class="link" data-act="dashsid" data-sid="">Show all students</button>` : ""}</div>${fil}</section>
+    ${kpis}${calCard}${weekCard}${payCard}`;
+}
+// Hover (or keyboard focus) on a bar or a day shows its figures
+(function tips() {
+  let tip = null;
+  const show = el => { if (!tip) { tip = document.createElement("div"); tip.id = "tip"; tip.setAttribute("role", "tooltip"); document.body.appendChild(tip); } tip.textContent = el.dataset.tip; tip.hidden = false;
+    const r = el.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2)) + "px"; tip.style.top = (r.top - h - 8 < 8 ? r.bottom + 8 : r.top - h - 8) + "px"; };
+  const hide = () => { if (tip) tip.hidden = true; };
+  document.addEventListener("mouseover", e => { const el = e.target.closest && e.target.closest("[data-tip]"); el ? show(el) : hide(); });
+  document.addEventListener("focusin", e => { const el = e.target.closest && e.target.closest("[data-tip]"); el ? show(el) : hide(); });
+  document.addEventListener("scroll", hide, true);
+})();
+
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-act]"); if (!t || t.disabled) return;
   const a = t.dataset.act, D = t.dataset;
@@ -825,6 +959,13 @@ document.addEventListener("click", async e => {
   if (a === "slipok") return ovrDlg(`slip-${D.pid}#gross`);
   if (a === "claimf") { claimFilter = D.k; return render(); }
   if (a === "period") { selPeriod = D.k; if (view !== "payslips") { view = "payslips"; scrollTo(0, 0); } return render(); }
+  if (a === "dashsid") { dash.sid = D.sid || ""; dash.day = dash.wk = dash.pay = ""; return render(); }
+  if (a === "dashunit") { dash.unit = D.k; return render(); }
+  if (a === "dashoff") { dash.off = Math.max(0, dash.off + +D.n); dash.wk = ""; return render(); }
+  if (a === "dashwk") { dash.wk = dash.wk === D.k ? "" : D.k; return render(); }
+  if (a === "dashpay") { dash.pay = dash.pay === D.k ? "" : D.k; return render(); }
+  if (a === "dashday") { dash.day = dash.day === D.k ? "" : D.k; return render(); }
+  if (a === "dashcal") { view = "lessons"; weekStart = L.mondayOf(D.k); sel = null; panelKind = null; render(); scrollTo(0, 0); return loadWeek(weekStart); }
   if (a === "wk") { weekStart = +D.n === 0 ? L.mondayOf(TODAY) : L.addDays(weekStart, +D.n); sel = null; panelKind = null; return render(); }
   if (a === "fromline") {
     const g = issues().find(x => x.key === D.g), it = g && g.list[+D.i]; if (!it) return;
