@@ -77,12 +77,12 @@ const L = (() => {
     return { issues, sumH, sumA };
   }
 
-  // Course codes: admin and your calendar don't always agree on leading zeros (IE0563 vs IE563), so compare them without
+  // Course codes: admin and your calendar don't always agree on leading zeros (IE0901 vs IE901), so compare them without
   const CODE_RE = /\b[A-Za-z]{1,3}\d{3,6}\b/g;
   const normCode = c => String(c || "").trim().toUpperCase().replace(/^([A-Z]+)0+(?=\d)/, "$1");
   // Every code a student is known by: the code field, plus any code typed into their name or calendar keyword
   const codesOf = s => [...new Set([s.code, ...(String(s.name || "") + " " + String(s.calKeyword || "")).match(CODE_RE) || []].filter(Boolean).map(normCode))];
-  // The words of a student's name that are a name (not a code like IE563 or a grade like G11)
+  // The words of a student's name that are a name (not a code like IE901 or a grade like G11)
   // Generic words ("G10 group", "Small Group", "Maths class") never identify anyone: such names must match in full
   const GENERIC = /^(group|groups|class|classes|small|lesson|lessons|maths?|applied|higher|ordinary|h|o|1v1|trial|demo|students?|the|and)$/;
   const nameWords = s => {

@@ -338,7 +338,7 @@ function matchStudent_(title, students) {
   const t = String(title || "").toLowerCase();
   const act = students.filter(s => s.active);
   // 1) a course code in the title (e.g. "IE1042 - Applied Maths G12 - Sadhbh")
-  //    (codes compared without leading zeros, IE0563 = IE563; a code typed into the name counts too)
+  //    (codes compared without leading zeros, IE0901 = IE901; a code typed into the name counts too)
   const titleCodes = (String(title || "").match(/\b[A-Za-z]{1,3}\d{3,6}\b/g) || []).map(L.normCode);
   const byCode = titleCodes.length ? act.find(s => L.codesOf(s).some(c => titleCodes.indexOf(c) >= 0)) : null;
   if (byCode) return byCode;
