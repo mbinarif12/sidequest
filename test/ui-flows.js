@@ -99,6 +99,21 @@ const T = s => console.log("✓ " + s);
     T("deleting a class that came from the calendar asks to confirm, then is remembered so the next sync doesn't bring it back");
     await pg.close();
 
+    // A student's trial/meeting logged from the calendar: can be changed to a class (two ways), and stays linked to the student
+    pg = await open("Calendar"); await pg.locator(".ev.cw", { hasText: "Paren" }).first().click(); await pg.waitForSelector("dialog[open]");
+    assert.ok(await pg.locator("dialog[open] #p_kind").count(), "opens in the trial/meeting view, not the class view");
+    assert.match(await pg.locator("dialog[open] .eyebrow").innerText(), /Sadhbh/i);
+    const link = pg.locator("dialog[open] [data-act=tagev]"); assert.strictEqual(await link.count(), 1);
+    await link.click(); await pg.waitForSelector("dialog[open] .tagopts"); T("a student's meeting or trial opens in its own view, with \"Change what this event is\"");
+    await pg.close();
+    pg = await open("Calendar"); await pg.locator(".ev.cw", { hasText: "Paren" }).first().click(); await pg.waitForSelector("dialog[open] #p_kind");
+    await pg.selectOption("#p_kind", "class"); await pg.click("dialog[open] [data-act=savelesson]"); await pg.waitForTimeout(300);
+    const saved = (await calls(pg, "api_save")).find(c => c[0] === "lessons")[2], tag = (await calls(pg, "api_tagEvent"))[0];
+    assert.strictEqual(saved.kind, "class"); assert.strictEqual(saved.studentId, "sadhbh", "still linked to the student"); assert.ok(+saved.number > 0, "gets a lesson number");
+    assert.strictEqual(tag[0].tag, "student"); assert.strictEqual(tag[0].series, "pm1"); assert.strictEqual(tag[0].studentId, "sadhbh");
+    T("…or Type → Taught class: it becomes a numbered lesson, stays with the student, and the event (and its repeats) is updated to match");
+    await pg.close();
+
     // Skipping a future class still works
     pg = await open("Calendar"); await pg.click("[data-act=wk][data-n='7']"); await pg.waitForTimeout(250);
     const fut = pg.locator(".ev.plan", { hasText: "Darragh" }); await fut.first().click(); await pg.waitForSelector("dialog[open]");

@@ -453,7 +453,7 @@ function panelModel() {
 function panel() {
   const m = panelModel();
   if (!m) return `<p class="empty">Pick a lesson to add notes or mark it taught.</p>`;
-  const isOther = m._other || (!m.studentId && m.kind !== "class");
+  const isOther = m._other || OTHER_KINDS.includes(m.kind) || (!m.studentId && m.kind !== "class");
   const s = stu(m.studentId);
   if (m._locked && m._other) return `<span class="eyebrow">${fmtD(m.date, { weekday: "long", day: "numeric", month: "short" })}${m.time ? " · " + esc(m.time) : ""}</span><h2>${esc(m.label || KINDS[m.kind])}</h2>
     ${line2("Type", KINDS[m.kind])}${s ? line2("Student", esc(s.name)) : ""}${line2("Length", hrs(m.hours))}${line2("Pay", `${hrs(m.hours)} × ${eur(m.rate)} = ${eur(L.round2(m.hours * m.rate))}`)}
@@ -468,10 +468,10 @@ function panel() {
     <p class="muted small" id="skiphint">Not happening? Mark it skipped here (it stays in your calendar), or move it in Google Calendar and press Sync calendar.</p>
     <div class="acts end"><button class="btn ghost" data-act="close">Close</button><button class="btn" id="skipbtn" data-act="skipopen">Skip this class</button><button class="btn primary" id="skipsave" data-act="skipsave" hidden>Mark as skipped</button></div>`;
   const orphan = m.id && CAL.orphans.includes(m.id) ? `<div class="note warn">${ICON.alert}<span>This class is no longer in your calendar. Was it cancelled or moved?</span></div><div class="acts"><button class="btn" data-act="orphankeep" data-lid="${m.id}">Keep it, it happened</button><button class="btn ghost danger" data-act="orphandel" data-lid="${m.id}">Remove it</button></div>` : "";
-  const head = isOther ? `<span class="eyebrow">${m._new && !m.eventId ? "Add other work" : fmtD(m.date, { weekday: "long", day: "numeric", month: "short" })}</span><h2>${esc(m.label || KINDS[m.kind])}</h2>${m.eventId && String(m.eventId).includes("@") ? `<button class="link" data-act="tagev" data-series="${esc(String(m.eventId).replace(/@\d{4}-\d{2}-\d{2}$/, ""))}" data-title="${esc(m.label || "")}">Not a ${esc((KINDS[m.kind] || "work").toLowerCase())}? Change what this event is</button>` : ""}${m.kind === "demo" && !m.studentId ? `<button class="link" data-act="trialstu" data-t="${esc(m.label)}">Trial went well? Make them a student</button>` : ""}`
+  const head = isOther ? `<span class="eyebrow">${m._new && !m.eventId ? "Add other work" : fmtD(m.date, { weekday: "long", day: "numeric", month: "short" })}${s ? " · " + esc(s.name) : ""}</span><h2>${esc(m.label || KINDS[m.kind])}</h2>${m.eventId && String(m.eventId).includes("@") ? `<button class="link" data-act="tagev" data-series="${esc(String(m.eventId).replace(/@\d{4}-\d{2}-\d{2}$/, ""))}" data-title="${esc(m.label || "")}">Not a ${esc((KINDS[m.kind] || "work").toLowerCase())}? Change what this event is</button>` : ""}${m.kind === "demo" && !m.studentId ? `<button class="link" data-act="trialstu" data-t="${esc(m.label)}">Trial went well? Make them a student</button>` : ""}`
     : `<span class="eyebrow">${fmtD(m.date, { weekday: "long", day: "numeric", month: "short" })}${m.time ? " · " + esc(m.time) : ""}</span><h2>${esc(s?.name || "")}${m.number ? " · lesson " + m.number : ""}</h2>`;
   const status = isOther ? `<div class="f2">
-      <label class="fld">Type<select id="p_kind">${OTHER_KINDS.map(k => `<option value="${k}" ${k === m.kind ? "selected" : ""}>${KINDS[k]}</option>`).join("")}</select></label>
+      <label class="fld">Type<select id="p_kind">${(m.studentId ? ["class", ...OTHER_KINDS] : OTHER_KINDS).map(k => `<option value="${k}" ${k === m.kind ? "selected" : ""}>${k === "class" ? "Taught class (counts as a lesson)" : KINDS[k]}</option>`).join("")}</select></label>
       <label class="fld">Date<input id="p_date" type="date" value="${esc(m.date)}" max="${TODAY}"></label></div>
       <label class="fld">Description<textarea id="p_label" rows="1" placeholder="e.g. Parent-teacher meeting">${esc(m.label)}</textarea></label>`
     : `<div class="seg" role="group" aria-label="What happened">${["class", "noshow", "cancelled"].map(k => `<button type="button" class="${(m.kind || "") === k ? "on" : ""}" data-act="kind" data-k="${k}">${KINDS[k]}</button>`).join("")}</div>`;
@@ -494,7 +494,11 @@ function collectPanel() {
   const d = { ...m };
   ["_new", "_other"].forEach(k => delete d[k]); delete d.id;
   if (panelKind) d.kind = panelKind;
-  if (m._other || $("#p_kind")) { d.kind = v("p_kind"); d.label = v("p_label") || KINDS[d.kind]; d.date = v("p_date") || d.date; d.studentId = ""; }
+  if (m._other || $("#p_kind")) {
+    d.kind = v("p_kind"); d.date = v("p_date") || d.date; d.studentId = m.studentId || "";
+    if (d.kind === "class" && d.studentId) { d.label = ""; if (m.kind !== "class") { d.number = nextNumber(d.studentId); d.rate = rateFor("class", d.date, d.studentId); } }
+    else d.label = v("p_label") || KINDS[d.kind];
+  }
   if (!d.kind) d.kind = "class";
   if (d.kind === "cancelled" || d.kind === "noshow") d.number = null; // only taught classes use up a lesson from the package
   const set = (k, x) => { if (x !== undefined) d[k] = x; };
@@ -869,7 +873,16 @@ document.addEventListener("click", async e => {
   }
   if (a === "savelesson") {
     const r = collectPanel(); if (!r) return;
-    sel = null; panelKind = null; dlg().close(); await save("lessons", r.id, r.data); return toast("Saved");
+    const before = S.lessons.find(x => x.id === r.id), work = k => OTHER_KINDS.includes(k);
+    sel = null; panelKind = null; dlg().close(); await save("lessons", r.id, r.data);
+    // Changed a calendar trial/meeting into a class (or back): tell SideQuest what the event is, so the next sync agrees
+    // and the rest of a repeating event follows
+    const ev = String(r.data.eventId || "");
+    if (before && ev.includes("@") && work(before.kind) !== work(r.data.kind) && (r.data.kind === "class" || work(r.data.kind))) {
+      const t = { series: ev.replace(/@\d{4}-\d{2}-\d{2}$/, ""), title: "", tag: r.data.kind === "class" ? "student" : r.data.kind, studentId: r.data.studentId || "" };
+      return sendTag(t);
+    }
+    return toast("Saved");
   }
   if (a === "dellesson") {
     if (!armDelete(t, a + D.lid)) return; sel = null; dlg().close();
