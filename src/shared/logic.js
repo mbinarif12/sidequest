@@ -303,19 +303,27 @@ const L = (() => {
   const WORK_KINDS = ["demo", "meeting", "reports", "prep", "other"];
   const groupOf = (l, s) => !s || WORK_KINDS.includes(l.kind) ? "other" : /applied/i.test(s.subject || "") ? "applied" : "maths";
   const GROUPS = ["applied", "maths", "other"]; // bottom to top in the stacked bars
-  // Hours and money taught per week, split by group. Cancelled classes don't count; no-shows do (you're paid for them).
-  function weeklyTotals(lessons, students, firstMonday, n, sid) {
-    const byId = {}; students.forEach(s => byId[s.id] = s);
-    const out = []; for (let i = 0; i < n; i++) { const start = addDays(firstMonday, 7 * i); out.push({ start, end: addDays(start, 6), h: 0, eur: 0, g: { maths: { h: 0, eur: 0 }, applied: { h: 0, eur: 0 }, other: { h: 0, eur: 0 } }, items: [] }); }
-    const last = addDays(firstMonday, 7 * n - 1);
+  // Totals per bucket (a week's Monday, or a month "2026-11"): what you taught, split Maths / Applied / other work,
+  // plus what's booked and estimated. Cancelled classes don't count; no-shows do (you're paid for them).
+  function series(lessons, students, future, keys, keyOf, sid) {
+    const byId = {}, out = {}, z = () => ({ h: 0, eur: 0 }); students.forEach(s => byId[s.id] = s);
+    keys.forEach(k => out[k] = { key: k, h: 0, eur: 0, g: { maths: z(), applied: z(), other: z() }, taught: z(), booked: z(), est: z(), items: [] });
+    const add = (b, h, e) => { b.h = round2(b.h + h); b.eur = round2(b.eur + e); };
     lessons.forEach(l => {
-      if (l.kind === "cancelled" || !l.date || l.date < firstMonday || l.date > last || (sid && l.studentId !== sid)) return;
-      const w = out[Math.floor((parseISO(l.date) - parseISO(firstMonday)) / (7 * 864e5))], g = w.g[groupOf(l, byId[l.studentId])];
+      if (l.kind === "cancelled" || !l.date || (sid && l.studentId !== sid)) return;
+      const b = out[keyOf(l.date)]; if (!b) return;
       const h = +l.hours || 0, e = amountOf(l);
-      g.h = round2(g.h + h); g.eur = round2(g.eur + e); w.h = round2(w.h + h); w.eur = round2(w.eur + e); w.items.push(l);
+      add(b.g[groupOf(l, byId[l.studentId])], h, e); add(b.taught, h, e); add(b, h, e); b.items.push({ ...l, from: "taught" });
     });
-    return out;
+    (future || []).forEach(i => {
+      if (sid && i.studentId !== sid) return;
+      const b = out[keyOf(i.date)]; if (!b) return;
+      const h = +i.hours || 0; add(b[i.from], h, i.amount); add(b, h, i.amount); b.items.push(i);
+    });
+    return keys.map(k => out[k]);
   }
+  const weekKeys = (from, to) => { const k = []; for (let d = mondayOf(from); d <= to; d = addDays(d, 7)) k.push(d); return k; };
+  const monthKeys = (from, to) => { const k = []; let [y, m] = from.split("-").map(Number); while (`${y}-${pad(m)}` <= to.slice(0, 7)) { k.push(`${y}-${pad(m)}`); if (++m > 12) { m = 1; y++; } } return k; };
   // The usual gap between a student's classes: the median of the gaps between their recent class dates (default a week)
   function typicalGap(dates) {
     const d = [...new Set(dates)].sort().slice(-7), gaps = [];
@@ -349,6 +357,6 @@ const L = (() => {
     const n = Math.ceil(max / step - 1e-9); return { top: round2(step * n), ticks: [...Array(n + 1).keys()].map(i => round2(i * step)) };
   }
 
-  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS, groupOf, GROUPS, weeklyTotals, typicalGap, estimateRest, byPayday, niceScale };
+  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS, groupOf, GROUPS, series, weekKeys, monthKeys, typicalGap, estimateRest, byPayday, niceScale };
 })();
 if (typeof module !== "undefined") module.exports = L;

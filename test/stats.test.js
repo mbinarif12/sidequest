@@ -8,18 +8,24 @@ const L = ctx.L, J = x => JSON.parse(JSON.stringify(x));
 const S = [{ id: "kai", name: "Kai", subject: "G12 Maths (H)" }, { id: "ella", name: "Ella", subject: "G12 Applied Maths (H)" }];
 const les = (id, studentId, date, hours, kind = "class") => ({ id, studentId, date, hours, rate: 35, kind });
 
-{ // Weekly totals
+{ // Totals per week and per month
   const ls = [les("a", "kai", "2026-11-02", 1.5), les("b", "ella", "2026-11-03", 1), les("c", "kai", "2026-11-04", 1.5, "cancelled"),
     les("d", "kai", "2026-11-05", 0.25, "noshow"), { ...les("e", "kai", "2026-11-06", 0.25, "meeting"), rate: 20 }, les("f", "", "2026-11-08", 0.5, "demo"),
     les("g", "kai", "2026-11-09", 1), les("h", "kai", "2026-10-26", 1)];
-  const w = J(L.weeklyTotals(ls, S, "2026-11-02", 2, ""));
-  assert.strictEqual(w.length, 2); assert.strictEqual(w[0].end, "2026-11-08");
+  const fut = [{ studentId: "kai", date: "2026-11-12", hours: 1.5, amount: 52.5, from: "booked" }, { studentId: "ella", date: "2026-11-30", hours: 1, amount: 35, from: "est" }];
+  const keys = J(L.weekKeys("2026-11-04", "2026-11-12")); assert.deepStrictEqual(keys, ["2026-11-02", "2026-11-09"]);
+  const w = J(L.series(ls, S, fut, keys, L.mondayOf, ""));
   assert.deepStrictEqual(w[0].g.maths, { h: 1.75, eur: 61.25 }); assert.deepStrictEqual(w[0].g.applied, { h: 1, eur: 35 }); assert.deepStrictEqual(w[0].g.other, { h: 0.75, eur: 22.5 });
-  assert.strictEqual(w[0].h, 3.5); assert.strictEqual(w[0].eur, 118.75); assert.strictEqual(w[1].h, 1);
-  T("weekly totals: Maths / Applied / other work split, a skipped class counts nothing, a no-show counts (you're paid), Sunday is in its week, next Monday isn't");
-  const k = J(L.weeklyTotals(ls, S, "2026-11-02", 1, "kai"))[0];
+  assert.strictEqual(w[0].h, 3.5); assert.strictEqual(w[0].eur, 118.75); assert.deepStrictEqual(w[0].booked, { h: 0, eur: 0 });
+  assert.deepStrictEqual(w[1].taught, { h: 1, eur: 35 }); assert.deepStrictEqual(w[1].booked, { h: 1.5, eur: 52.5 }); assert.strictEqual(w[1].eur, 87.5);
+  T("weekly: Maths / Applied / other work split, a skipped class counts nothing, a no-show counts (you're paid), Sunday is in its week; a week can mix taught and booked");
+  const k = J(L.series(ls, S, fut, keys, L.mondayOf, "kai"))[0];
   assert.strictEqual(k.h, 2); assert.strictEqual(k.g.applied.h, 0); assert.strictEqual(k.items.length, 3);
-  T("…picking one student shows only their classes and meetings");
+  T("…picking one student shows only their classes, meetings and bookings");
+  const mk = J(L.monthKeys("2026-10-26", "2027-01-05")); assert.deepStrictEqual(mk, ["2026-10", "2026-11", "2026-12", "2027-01"]);
+  const m = J(L.series(ls, S, fut, mk, d => d.slice(0, 7), ""));
+  assert.strictEqual(m[0].eur, 35); assert.strictEqual(m[1].taught.eur, 153.75); assert.strictEqual(m[1].booked.eur, 52.5); assert.strictEqual(m[1].est.eur, 35); assert.strictEqual(m[2].eur, 0);
+  T("monthly: each month's taught, booked and estimated money, across the new year");
 }
 { // The usual gap
   assert.strictEqual(L.typicalGap(["2026-10-06", "2026-10-13", "2026-10-20", "2026-10-27"]), 7);
