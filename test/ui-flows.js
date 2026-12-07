@@ -136,21 +136,39 @@ const T = s => console.log("✓ " + s);
     // Stats: numbers add up across widgets, every widget opens its full history, the filter follows you
     pg = await open("Stats");
     const money = t => +String(t).replace(/[^\d.-]/g, "");
-    const tile = async k => money(await pg.locator(".kpi", { hasText: k }).locator("b").innerText());
-    const tileSub = async k => pg.locator(".kpi", { hasText: k }).locator(".s").innerText();
+    const kpi = k => pg.locator(".kpi").filter({ has: pg.locator(".k", { hasText: k }) });
+    const tile = async k => money(await kpi(k).locator("b").innerText());
+    const tileSub = async k => kpi(k).locator(".s").innerText();
+    // Worked out separately from the raw data: lessons left in each package (calendar date if booked, else at the usual slot), classes of students
+    // without a package, trials and meetings in the calendar; calendar classes beyond a package don't count
+    const expTeach = () => pg.evaluate(() => {
+      const fut = CAL.error ? [] : CAL.planned.filter(p => !p.lessonId && p.date >= TODAY); let teach = 0, work = 0; const pk = {};
+      S.students.filter(s => s.active && s.pkgSize).forEach(s => { pk[s.id] = 1; const left = Math.max(0, packageInfo(s).left), cal = fut.filter(p => p.studentId === s.id && !p.kind).sort((a, b) => a.date.localeCompare(b.date)).slice(0, left);
+        teach += cal.reduce((a, p) => a + p.hours * 35, 0) + (left - cal.length) * (+s.hours || 1) * 35; });
+      fut.forEach(p => { if (p.kind) work += p.hours * (p.kind === "demo" ? 35 : 20); else if (!pk[p.studentId]) teach += p.hours * 35; });
+      return { teach, work, all: teach + work };
+    });
     const exp = await pg.evaluate(() => {
-      const booked = CAL.planned.filter(p => !p.lessonId && p.date >= TODAY).reduce((a, p) => a + p.hours * (p.kind && p.kind !== "demo" ? 20 : 35), 0);
-      let est = 0; S.students.filter(s => s.active && s.pkgSize).forEach(s => { const bk = CAL.planned.filter(p => p.studentId === s.id && !p.lessonId && !p.kind && p.date >= TODAY).length; est += Math.max(0, packageInfo(s).left - bk) * (+s.hours || 1) * 35; });
       const unpaid = periods().filter(p => p.status !== "paid").reduce((a, p) => a + p.logged, 0);
       const m = TODAY.slice(0, 7), soFar = S.lessons.filter(l => l.date.startsWith(m) && l.date <= TODAY && l.kind !== "cancelled").reduce((a, l) => a + L.amountOf(l), 0);
-      return { booked, est, unpaid, soFar };
+      return { unpaid, soFar };
     });
-    assert.strictEqual(await tile("Ahead"), exp.booked + exp.est, "ahead = booked + estimated");
+    const tt = await expTeach();
+    assert.strictEqual(await tile("Still to teach"), tt.all, `still to teach ${tt.all}`);
     assert.strictEqual(await tile("so far"), exp.soFar);
-    assert.ok(Math.abs(await tile("Expected for") - await tile("so far") - money(await tileSub("Expected for"))) < 0.01, "expected = so far + still to come");
+    assert.ok(Math.abs(await tile("in total") - await tile("so far") - money(await tileSub("in total"))) < 0.01, "month in total = so far + still to teach");
     const payTotal = money((await pg.locator(".w[data-k=pay] .wsub b").innerText()));
-    assert.ok(Math.abs(payTotal - (exp.unpaid + exp.booked + exp.est)) < 0.01, `paydays ${payTotal} = unpaid ${exp.unpaid} + booked ${exp.booked} + est ${exp.est}`);
-    T(`stats tiles: ahead €${exp.booked + exp.est} = calendar bookings (€${exp.booked}) + rest of packages (€${exp.est}); this month so far from the log; all paydays add up to unpaid + ahead (€${payTotal})`);
+    assert.ok(Math.abs(payTotal - (exp.unpaid + tt.all)) < 0.01, `paydays ${payTotal} = unpaid ${exp.unpaid} + to teach ${tt.all}`);
+    T(`stats tiles: still to teach €${tt.all} = lessons left in packages (€${tt.teach}) + trials/meetings in the calendar (€${tt.work}); this month so far from the log; paydays add up to unpaid + still to teach (€${payTotal})`);
+    // Calendar classes beyond a package: not counted, flagged
+    await pg.evaluate(() => { const s = stu("tom"), last = CAL.planned.filter(p => p.studentId === "tom").map(p => p.date).sort().pop() || TODAY;
+      for (let i = 1; i <= 12; i++) { const d = L.addDays(last, 7 * i); CAL.planned.push({ studentId: "tom", date: d, start: d + "T11:00:00", time: "11:00", hours: 1.5, eventId: "x" + i }); } render(); });
+    await pg.waitForTimeout(100);
+    assert.strictEqual(await tile("Still to teach"), tt.all, "extra calendar classes beyond Tom's package don't add money");
+    await pg.click(".w[data-k=runway]"); await pg.waitForSelector("dialog.sheet[open]");
+    assert.match(await pg.locator("dialog tr[data-sid=tom]").innerText(), /booked beyond package · renewed\?/);
+    T("classes in the calendar beyond a student's package aren't counted; the runway flags them (\"booked beyond package · renewed?\")");
+    await pg.close(); pg = await open("Stats");
     // Week history: tap a past week; its list matches the log
     await pg.click(".w[data-k=week]"); await pg.waitForSelector("dialog.sheet[open]");
     const past = await pg.evaluate(() => [...document.querySelectorAll("dialog [data-act=dashsel]")].map(b => b.dataset.k).filter(k => k < L.mondayOf(TODAY)).pop());
@@ -163,7 +181,7 @@ const T = s => console.log("✓ " + s);
     await pg.click("dialog [data-act=dashper][data-k=month]"); await pg.waitForTimeout(150);
     const monthsTotal = await tableSum();
     assert.ok(weeksTotal > 0 && Math.abs(weeksTotal - monthsTotal) < 0.01, `weeks ${weeksTotal} vs months ${monthsTotal}`);
-    T(`week and month views add up to the same total (€${weeksTotal.toFixed(2)}: taught + booked + estimated)`);
+    T(`week and month views add up to the same total (€${weeksTotal.toFixed(2)}: taught + still to teach)`);
     await pg.click("dialog [data-act=dashunit][data-k=h]"); await pg.waitForTimeout(100);
     assert.match(await pg.locator("dialog .bc-ax span").last().innerText(), / h$/); T("the Hours switch redraws the history in hours");
     await pg.click("dialog [data-act=dashsid][data-sid=tom]"); await pg.waitForTimeout(120);
@@ -197,8 +215,9 @@ const T = s => console.log("✓ " + s);
     T("calendar: opens with the keyboard too; tapping a day lists its classes; Open in Calendar goes to that week");
     // No calendar: nothing guessed
     await pg.evaluate(() => { CAL.error = "No access"; view = "stats"; render(); }); await pg.waitForTimeout(80);
-    assert.match(await tileSub("Ahead"), /not connected/); assert.strictEqual(await tile("Ahead"), 0);
-    T("without calendar access nothing is booked or estimated, and it says the calendar isn't connected");
+    const noCal = await expTeach();
+    assert.match(await tileSub("Still to teach"), /not connected/); assert.strictEqual(await tile("Still to teach"), noCal.all); assert.strictEqual(noCal.work, 0);
+    T("without calendar access, the lessons left in packages still count (on each student's usual slot), and it says the calendar isn't connected");
     await pg.close();
     const errs = []; for (const p of ctx.pages()) errs.push(...p.errs);
     assert.strictEqual(errs.length, 0, errs.join("\n"));

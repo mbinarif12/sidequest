@@ -13,8 +13,8 @@
   --accent: #1F5FD6; --accent-ink: #FFFFFF; --accent-soft: #E8EEFB; --sel: #F2F6FE;
   --good: #1E7A4C; --good-soft: #E3F4EA; --due: #9A5200; --due-soft: #FFF0D9; --due-line: #E0A24A; --bad: #B3261E; --bad-soft: #FCE8E6; --open: #4A5160; --open-soft: #EEF0F3;
   --hero: #15181E; --hero-ink: #FFFFFF; --hero-muted: #AEB6C4; --hero-line: #2C323C;
-  --g-maths: #2563EB; --g-applied: #15803D; --g-other: #C2410C; --s-taught: #1D4ED8; --s-booked: #60A5FA; --s-est: #C7DAFC;
-  --hm1: #DCE7FD; --hm2: #9DBCF6; --hm3: #5B8DEF; --hm4: #1D4ED8; --fut: #93B4F5; --fut-est: #E4ECFB; --s-paid: #9AA3B2;
+  --g-maths: #2563EB; --g-applied: #15803D; --g-other: #C2410C; --s-taught: #1D4ED8; --s-booked: #60A5FA;
+  --hm1: #DCE7FD; --hm2: #9DBCF6; --hm3: #5B8DEF; --hm4: #1D4ED8; --fut: #93B4F5; --fut-work: #E8935C; --s-paid: #9AA3B2;
   --f-display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif; --f-body: Figtree, "Segoe UI", system-ui, sans-serif;
   color-scheme: light;
 }
@@ -23,8 +23,8 @@
   --accent: #7DA6FF; --accent-ink: #0F1115; --accent-soft: #1B2640; --sel: #18213A;
   --good: #6FD39A; --good-soft: #163024; --due: #F2B35E; --due-soft: #33260F; --due-line: #8A6223; --bad: #FF8A80; --bad-soft: #3A1B19; --open: #B6BECB; --open-soft: #232830;
   --hero: #222733; --hero-line: #353C4A;
-  --g-maths: #5B8DEF; --g-applied: #3FA672; --g-other: #E07A3C; --s-taught: #8FB2FF; --s-booked: #4A78D6; --s-est: #2A3F6B;
-  --hm1: #1E2C4D; --hm2: #2E4B8A; --hm3: #4A78D6; --hm4: #8FB2FF; --fut: #3A5A99; --fut-est: #1E2840; --s-paid: #5B6270; color-scheme: dark }
+  --g-maths: #5B8DEF; --g-applied: #3FA672; --g-other: #E07A3C; --s-taught: #8FB2FF; --s-booked: #4A78D6;
+  --hm1: #1E2C4D; --hm2: #2E4B8A; --hm3: #4A78D6; --hm4: #8FB2FF; --fut: #4F6FB0; --fut-work: #B0603A; --s-paid: #5B6270; color-scheme: dark }
 * { box-sizing: border-box }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); }
 header { position: sticky; top: 0; z-index: 5; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -243,9 +243,8 @@ button.bc-col { cursor: pointer; } button.bc-col:hover, .bc-col.on { background:
 .bc-ax span { position: absolute; right: 6px; transform: translateY(50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
 .bc-scroll { flex: 1; min-width: 0; overflow-x: auto; padding: 18px 0 4px; margin-top: -18px; } .bc-scroll .bc-plot, .bc-scroll .bc-x { margin-left: 0; } .bc-scroll .bc-x span.m { text-align: left; }
 .g-maths { background: var(--g-maths); } .g-applied { background: var(--g-applied); } .g-other { background: var(--g-other); }
-.f-book { background: var(--fut); } .f-est { background: var(--fut-est) repeating-linear-gradient(135deg, transparent 0 4px, var(--fut) 4px 5px); }
-.s-paid { background: var(--s-paid); } .s-taught { background: var(--s-taught); } .s-booked { background: var(--s-booked); }
-.s-est { background: var(--s-est) repeating-linear-gradient(135deg, transparent 0 4px, var(--s-booked) 4px 5px); }
+.f-teach { background: var(--fut); } .f-work { background: var(--fut-work); }
+.s-paid { background: var(--s-paid); } .s-taught { background: var(--s-taught); } .s-teach, .s-work { background: var(--s-booked); }
 .hmprev { overflow: hidden; } .hmwrap { overflow-x: auto; padding: 4px 2px 6px; }
 .hmgrid { display: grid; grid-template-rows: 16px repeat(7, 12px); grid-template-columns: 28px; grid-auto-flow: column; grid-auto-columns: 12px; gap: 3px; width: max-content; }
 .hmgrid .ml { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: visible; }
@@ -267,7 +266,7 @@ table.dt { width: 100%; border-collapse: collapse; font-size: 14px; } .dt th { t
 .dsel ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .dsel li { display: flex; gap: 8px; align-items: baseline; font-size: 14px; } .dsel li .grow { min-width: 0; flex: 1 1 0; } .dsel li .src { flex: none; } .dsel li .num { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .src { font: 600 11px var(--f-body); padding: 2px 8px; border-radius: 999px; background: var(--open-soft); color: var(--open); white-space: nowrap; }
-.src.booked { background: var(--accent-soft); color: var(--accent); } .src.est { background: var(--due-soft); color: var(--due); }
+.src.teach { background: var(--accent-soft); color: var(--accent); } .src.work { background: var(--due-soft); color: var(--due); }
 dialog.sheet { width: min(1000px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; }
 dialog.sheet:not([open]) { display: none; } dialog.sheet > h2 { margin: 0; padding-right: 40px; } .sheet-ctl { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; min-width: 0; }
 .sheet-ctl .seg.sm { grid-template-columns: repeat(2, auto); } h3.ty { font-size: 15px; margin: 8px 0 0; }

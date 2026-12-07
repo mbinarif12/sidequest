@@ -307,7 +307,7 @@ const L = (() => {
   // plus what's booked and estimated. Cancelled classes don't count; no-shows do (you're paid for them).
   function series(lessons, students, future, keys, keyOf, sid) {
     const byId = {}, out = {}, z = () => ({ h: 0, eur: 0 }); students.forEach(s => byId[s.id] = s);
-    keys.forEach(k => out[k] = { key: k, h: 0, eur: 0, g: { maths: z(), applied: z(), other: z() }, taught: z(), booked: z(), est: z(), items: [] });
+    keys.forEach(k => out[k] = { key: k, h: 0, eur: 0, g: { maths: z(), applied: z(), other: z() }, taught: z(), teach: z(), work: z(), items: [] });
     const add = (b, h, e) => { b.h = round2(b.h + h); b.eur = round2(b.eur + e); };
     lessons.forEach(l => {
       if (l.kind === "cancelled" || !l.date || (sid && l.studentId !== sid)) return;
@@ -332,11 +332,11 @@ const L = (() => {
     gaps.sort((a, b) => a - b); const m = gaps.length % 2 ? gaps[(gaps.length - 1) / 2] : Math.round((gaps[gaps.length / 2 - 1] + gaps[gaps.length / 2]) / 2);
     return Math.min(14, Math.max(2, m));
   }
-  // Lessons left in a package that aren't booked yet, placed at the student's usual gap after their last class (never before tomorrow)
-  function estimateRest(o) {
+  // Lessons left in a package that aren't in the calendar yet, on the student's usual gap after their last one (never before tomorrow)
+  function restOfPackage(o) {
     const out = []; if (!(o.count > 0) || !o.after) return out;
     let d = o.after;
-    while (out.length < o.count) { d = addDays(d, o.gap); if (d > o.today) out.push({ studentId: o.studentId, date: d, hours: o.hours, rate: o.rate, amount: round2(o.hours * o.rate), from: "est" }); }
+    while (out.length < o.count) { d = addDays(d, o.gap); if (d > o.today) out.push({ studentId: o.studentId, date: d, hours: o.hours, rate: o.rate, amount: round2(o.hours * o.rate), from: "teach" }); }
     return out;
   }
   // Money still to come, grouped by the payday it lands on: taught but not paid, booked in the calendar, estimated
@@ -344,10 +344,10 @@ const L = (() => {
     const m = {};
     items.forEach(i => {
       const per = i.due ? null : periodFor(i.date), due = i.due || per.due;
-      const p = m[due] = m[due] || { due, name: i.pname || per.name, taught: 0, booked: 0, est: 0, items: [] };
+      const p = m[due] = m[due] || { due, name: i.pname || per.name, taught: 0, teach: 0, work: 0, items: [] };
       p[i.from] = round2(p[i.from] + i.amount); p.items.push(i);
     });
-    return Object.values(m).sort((a, b) => a.due.localeCompare(b.due)).map(p => ({ ...p, total: round2(p.taught + p.booked + p.est) }));
+    return Object.values(m).sort((a, b) => a.due.localeCompare(b.due)).map(p => ({ ...p, total: round2(p.taught + p.teach + p.work) }));
   }
   // A round top for a chart axis, and the steps up to it
   function niceScale(max, steps = 4) {
@@ -357,6 +357,6 @@ const L = (() => {
     const n = Math.ceil(max / step - 1e-9); return { top: round2(step * n), ticks: [...Array(n + 1).keys()].map(i => round2(i * step)) };
   }
 
-  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS, groupOf, GROUPS, series, weekKeys, monthKeys, typicalGap, estimateRest, byPayday, niceScale };
+  return { iso, parseISO, addDays, weekday, mondayOf, dmyToISO, round2, cents, amountOf, fifteenthAfter, parseWeekly, internalChecks, matchStatement, parsePayslip, parsePeriod, periodFor, periodOfMonth, nextPeriod, buildPeriods, periodName, moneyIssues, countIssues, lineKey, normCode, codesOf, nameWords, PAID_KINDS, MONTHS, groupOf, GROUPS, series, weekKeys, monthKeys, typicalGap, restOfPackage, byPayday, niceScale };
 })();
 if (typeof module !== "undefined") module.exports = L;
