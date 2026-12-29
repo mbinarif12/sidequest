@@ -105,4 +105,20 @@ const issues = (lines, students, lessons) => L.moneyIssues({ week, lines, totalH
   const iss = issues([cl(1, "IE7801", "2026-11-03", 12)].map(l => ({ ...l, date: "2026-11-03" })), S, Ls.slice(0, 1));
   assert.strictEqual(iss.length, 0); T("…and a different lesson count is never a pay problem");
 }
+{ // Admin lists cancelled classes at €0
+  const S = [stu("fionn", "Fionn", "IE7702"), stu("orla", "Orla", "IE7703")];
+  const z = (n, label, code, date) => ({ ...line(n, label, code, date, "18:00", 0), hours: 0, subtotal: 0 });
+  assert.strictEqual(issues([z(1, "Lesson -9SC>4h cancelled IE7702 Fionn", "IE7702", "2026-11-03"), z(2, "Lesson(15)-5TC>4h cancelled IE7703 Orla", "IE7703", "2026-11-07")], S, []).length, 0);
+  T("a cancelled class admin lists at €0 that isn't in your log is not a \"paid more\" item");
+  const skipped = [les("x", "fionn", "2026-11-03", "18:00", 1, { kind: "cancelled", notes: "Skipped: away" })];
+  assert.strictEqual(issues([z(1, "Lesson -9SC>4h cancelled IE7702 Fionn", "IE7702", "2026-11-03")], S, skipped).length, 0);
+  T("…nor when you marked that class cancelled too");
+  const taught = [les("t", "orla", "2026-11-05", "18:00", 1.5)];
+  const out = issues([z(1, "T2 Lesson(20)-4changed IE7703 Orla", "IE7703", "2026-11-05")], S, taught);
+  assert.strictEqual(out.length, 1); assert.strictEqual(out[0].sev, "bad"); assert.ok(/marked this class as moved .* paid €0, but you logged it as taught \(1.5 h, €52.50\)/.test(out[0].text), out[0].text);
+  T("a class admin marked moved/cancelled at €0 but you logged as taught is a red problem, saying exactly that");
+  const both = [z(1, "Lesson(20)-15SC>4h cancelled IE7702 Fionn", "IE7702", "2026-11-04"), line(2, "Lesson(20)-14 IE7702 Fionn", "IE7702", "2026-11-04", "18:00", 1)];
+  assert.strictEqual(issues(both, S, [les("c", "fionn", "2026-11-04", "18:00", 1)]).length, 0);
+  T("…and a €0 cancelled line never takes the place of the paid line for the same day");
+}
 console.log("all money scenarios pass");

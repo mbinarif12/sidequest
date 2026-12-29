@@ -108,7 +108,10 @@ const L = (() => {
         .sort((a, b) => (subjWord(b.subject) === sw) - (subjWord(a.subject) === sw));
       return byCode.concat(byName);
     };
-    const rows = p.lines.map(line => {
+    const zero = line => cents(line.subtotal) === 0;
+    const order = p.lines.map((line, i) => i).sort((a, b) => zero(p.lines[a]) - zero(p.lines[b]));
+    const rowsBy = {};
+    order.forEach(i => { const line = p.lines[i]; rowsBy[i] = (() => {
       const cands = candidatesFor(line);
       let lesson = null, st = cands[0] || null;
       // Several things with one student on one day (a class and a parent meeting, or two classes): take the best fit,
@@ -133,7 +136,8 @@ const L = (() => {
       }
       const status = !lesson ? "extra" : diffs.some(d => d.sev === "bad") ? "diff" : diffs.length ? "note" : "ok";
       return { line, student: st, lesson, diffs, status };
-    });
+    })(); });
+    const rows = p.lines.map((line, i) => rowsBy[i]);
     // A double lesson logged as one (e.g. 2 h) can stand for several of admin's lines (two 1 h lessons)
     rows.filter(r => r.status === "extra").forEach(r => {
       const cands = candidatesFor(r.line).map(c => c.id);
@@ -288,6 +292,15 @@ const L = (() => {
     ic.issues.filter(i => i.sev === "bad").forEach(i => out.push({ sev: "bad", key: "C:" + i.text, text: i.text }));
     m.rows.forEach(r => {
       const who = (r.student && r.student.name) || r.line.label.replace(/Lesson\(\d+\)-\d+\s*/, "").replace(/\b(IE\d+|T\d+)\b/, "").trim().slice(0, 40);
+      // A €0 line (cancelled or moved, paid nothing) that isn't in your log changes nothing: not worth a look
+      if (r.status === "extra" && cents(r.line.subtotal) === 0) return;
+      // A €0 line matched to a class you logged as taught: admin says it didn't happen
+      if (r.lesson && cents(r.line.subtotal) === 0 && cents(amountOf(r.lesson)) > 0) {
+        const why = /cancel/i.test(r.line.label) ? "cancelled" : /chang|resched|move/i.test(r.line.label) ? "moved" : "not taught";
+        out.push({ sev: "bad", key: "L:" + lineKey(r.line), date: r.line.date, line: r.line, matched: true, amount: -amountOf(r.lesson),
+          text: `${who}: admin marked this class as ${why} ("${r.line.label}") and paid €0, but you logged it as taught (${r.lesson.hours} h, €${amountOf(r.lesson).toFixed(2)}). If it did happen, you're owed it.` });
+        return;
+      }
       if (r.status === "extra") out.push({ sev: "warn", key: "L:" + lineKey(r.line), date: r.line.date, text: /cancel/i.test(r.line.label)
         ? `Admin marked ${who}'s ${r.line.time || ""} class "${r.line.label}" as cancelled but still paid it (€${r.line.subtotal.toFixed(2)}, ${r.line.hours} h). If it was rescheduled, it shouldn't be paid twice.`
         : `Admin paid ${who} (€${r.line.subtotal.toFixed(2)}, ${r.line.hours} h × €${r.line.rate}${r.line.code ? ", code " + r.line.code : ""}) but it isn't in your lessons`, amount: r.line.subtotal, line: r.line, studentId: r.student ? r.student.id : "" });
