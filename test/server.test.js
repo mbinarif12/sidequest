@@ -26,7 +26,9 @@ const sheets = {};
 const weekly = fs.readFileSync(path.join(__dirname, "fixtures/weekly-email.txt"), "utf8");
 const slipText = fs.readFileSync(path.join(__dirname, "fixtures/payslip-scrambled.txt"), "utf8");
 const pdf = name => ({ getContentType: () => "application/pdf", getName: () => name, copyBlob() { return { setName() { return this; } }; } });
-const msg = (id, subject, body, atts, date) => ({ getId: () => id, getFrom: () => "Admin <admin@example.com>", getSubject: () => subject, getPlainBody: () => body, getAttachments: () => atts, getDate: () => new Date(date) });
+const mailed = []; // every email SideQuest sends or drafts in these tests
+const msg = (id, subject, body, atts, date) => ({ getId: () => id, getFrom: () => "Admin <admin@example.com>", getTo: () => "Alex <alex@example.com>", getCc: () => "office@example.com, Alex <ALEX@example.com>", getSubject: () => subject, getPlainBody: () => body, getAttachments: () => atts, getDate: () => new Date(date),
+  replyAll: b => mailed.push(["replyAll", id, b]), createDraftReplyAll: b => mailed.push(["draftReplyAll", id, b]) });
 const slipBody = "Hi Alex,\nPlease find the payslip of Sep 2026 attached which includes 4 weeks' wages\nfrom 31 August to 27 September 2026.";
 const messages = [
   msg("m1", "Payslip Sep 2026", slipBody, [pdf("Payslip 12 (30-09-2026).pdf")], "2026-10-12T10:00:00Z"),
@@ -48,7 +50,8 @@ const fmt = (d, tz, f) => { const z = n => String(n).padStart(2, "0"); const Y =
   return f === "HH:mm" ? `${h}:${m}` : f === "yyyy-MM-dd" ? `${Y}-${M}-${D}` : `${Y}-${M}-${D} ${h}:${m}`; };
 const ctx = {
   console, SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = makeSheet()), getSheets: () => Object.values(sheets), deleteSheet() {} }), getUi: () => ({}) },
-  GmailApp: { search: () => [{ getId: () => "t1", getMessages: () => messages }] },
+  GmailApp: { search: () => [{ getId: () => "t1", getMessages: () => messages }], getMessageById: id => messages.find(m => m.getId() === id) || null,
+    sendEmail: (to, sub, b) => mailed.push(["new", to, sub, b]), createDraft: (to, sub, b) => mailed.push(["newDraft", to, sub, b]) },
   CalendarApp: { getDefaultCalendar: () => ({ getEvents: (a, b) => events.filter(e => e.getStartTime() >= a && e.getStartTime() < b) }), getCalendarById: () => null },
   MailApp: { sendEmail() {} }, Session: { getEffectiveUser: () => ({ getEmail: () => "alex@example.com" }) },
   LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
@@ -61,7 +64,7 @@ vm.createContext(ctx);
 // The same checks run against the single Code.gs that people paste in by hand (npm test runs both)
 const files = process.env.SQ_RELEASE ? [path.join(__dirname, "..", "release", "Code.gs")] : ["Logic.js", "Code.js"].map(f => path.join(dist, f));
 vm.runInContext(files.map(f => fs.readFileSync(f, "utf8")).join("\n") +
-  "\nthis.__ = { setup, runCheck, api_getAll, api_save, api_week, findOldPayslips_, api_findOldPayslips, oldPayslipsJob, setSetting_, readRows_, upsert_, api_readSlipPdf, L };", ctx);
+  "\nthis.__ = { setup, runCheck, api_getAll, api_save, api_week, findOldPayslips_, api_findOldPayslips, oldPayslipsJob, setSetting_, readRows_, upsert_, api_readSlipPdf, api_emailInfo, api_emailAdmin, api_saveProfile, L };", ctx);
 const G = ctx.__;
 
 G.setup();
@@ -100,6 +103,28 @@ const iss = G.L.moneyIssues({ week: st.week, lines: st.lines, totalHours: st.tot
 assert(iss.some(i => /Darragh: hours: you logged 1 h, admin paid 0.5 h/.test(i.text)), JSON.stringify(iss)); T("weekly email: the underpaid line (Darragh, 0.5 h instead of 1 h) is caught");
 assert(!iss.some(i => /Row 3|lesson count/.test(i.text))); T("weekly email: cosmetic glitches (missing row number, lesson counters) are not reported as pay problems");
 
+// Emailing admin about a week: reply all to that week's wages email, only when confirmed
+{
+  const week = "2026-10-12", stm = G.readRows_("Statements").find(s => s.id === week);
+  assert.ok(/^m[23]$/.test(stm.messageId)); T("each week remembers which wages email it came from");
+  const info = G.api_emailInfo(week);
+  assert.ok(info.found && info.subject === "Re: Weekly wages of 12-18 Oct 2026" || /^Re: /.test(info.subject)); assert.deepStrictEqual(Array.from(info.to), ["Admin <admin@example.com>", "office@example.com"]);
+  T("reply all goes to the sender and everyone copied in, never to yourself");
+  assert.throws(() => G.api_emailAdmin(week, "Hi", "send", ["k1"]), /confirm/); assert.throws(() => G.api_emailAdmin(week, "Hi", "send", ["k1"], "yes"), /confirm/);
+  assert.strictEqual(mailed.length, 0); T("nothing is sent without the page's explicit confirmation");
+  assert.throws(() => G.api_emailAdmin(week, "   ", "send", [], true), /empty/); assert.strictEqual(mailed.length, 0); T("an empty email is never sent");
+  G.api_emailAdmin(week, "Hi Pat,\n\n- 20 Dec: missing class", "send", [week + "#M:x"], true);
+  assert.deepStrictEqual(mailed[0], ["replyAll", stm.messageId, "Hi Pat,\n\n- 20 Dec: missing class"]);
+  const sent = G.readRows_("Emails"); assert.strictEqual(sent.length, 1); assert.deepStrictEqual(Array.from(sent[0].keys), [week + "#M:x"]); assert.strictEqual(sent[0].mode, "send");
+  T("Send replies all to that week's wages email with exactly the text in the box, and remembers what was raised");
+  G.api_emailAdmin(week, "Draft text", "draft", [], true); assert.deepStrictEqual(mailed[1], ["draftReplyAll", stm.messageId, "Draft text"]); T("Save as Gmail draft makes a reply-all draft instead of sending");
+  assert.throws(() => G.api_emailAdmin("2026-01-05", "Hi", "send", [], true), /Profile/); T("a week whose wages email can't be found asks for admin's address instead of guessing");
+  G.setSetting_("adminEmail", "wages@example.com"); G.api_emailAdmin("2026-01-05", "Hi", "send", [], true);
+  assert.deepStrictEqual(mailed[2], ["new", "wages@example.com", "Weekly wages: week of 2026-01-05", "Hi"]); T("…and with it, sends a new email to that address");
+  assert.ok(G.api_getAll().emails.length === 3); T("the page gets the list of emails sent, to mark what you've raised");
+  G.upsert_("Statements", { ...stm, messageId: "" }); G.api_emailAdmin(week, "Older week", "send", [], true);
+  assert.strictEqual(mailed[3][0], "replyAll"); assert.ok(/^m[23]$/.test(mailed[3][1])); T("a week saved before this update still finds its wages email (from the list of emails already read)");
+}
 const fo = G.findOldPayslips_();
 assert(fo.found >= 1 && !fo.more && fo.already.includes("September")); T("old payslip search runs without blocking and reports months it already has");
 const bg = G.api_findOldPayslips();

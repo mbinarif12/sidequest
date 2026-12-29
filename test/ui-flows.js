@@ -131,6 +131,24 @@ const T = s => console.log("✓ " + s);
     await pg.fill("#o_why", "Rescheduled"); await pg.fill("#o_amt", "0"); await pg.click("dialog[open] [data-act=ovrsave]"); await pg.waitForTimeout(250);
     const ov = (await calls(pg, "api_save")).find(c => c[0] === "overrides")[2]; assert.strictEqual(ov.amount, 0); assert.strictEqual(ov.reason, "Rescheduled");
     T("a paid-but-cancelled line says so, needs a reason to handle, and saves the amount you set");
+    // Email admin about that week: your note goes in, nothing is sent without a second click, the text you edit is what's sent
+    await pg.waitForSelector("dialog[open] .grp"); // the pay check is open again after saving
+    await pg.locator("dialog[open] .grp", { hasText: "Rescheduled" }).locator("[data-act=draft]").click(); await pg.waitForSelector("#dtext");
+    assert.match(await pg.inputValue("#dtext"), /my note: Rescheduled; should count as €0\.00/);
+    await pg.waitForSelector("dialog[open] [data-act=mailask]:not([disabled])"); assert.match(await pg.locator("#dinfo").innerText(), /Reply all.*admin@example\.com>, office@example\.com/s);
+    await pg.fill("#dtext", "Hi,\n\nJust this one thing.\n\nThanks");
+    await pg.click("dialog[open] [data-act=mailask]"); await pg.waitForTimeout(80);
+    assert.strictEqual((await calls(pg, "api_emailAdmin")).length, 0, "Send alone doesn't send"); assert.match(await pg.locator("#dacts").innerText(), /Send this to Admin <admin@example\.com>, office@example\.com\?/);
+    await pg.click("dialog[open] [data-act=mailno]"); await pg.waitForTimeout(80);
+    assert.strictEqual(await pg.inputValue("#dtext"), "Hi,\n\nJust this one thing.\n\nThanks"); assert.strictEqual((await calls(pg, "api_emailAdmin")).length, 0);
+    await pg.waitForSelector("dialog[open] [data-act=mailask]:not([disabled])"); await pg.click("dialog[open] [data-act=mailask]"); await pg.click("dialog[open] [data-act=mailgo][data-k=send]"); await pg.waitForTimeout(250);
+    const em = (await calls(pg, "api_emailAdmin"))[0]; assert.strictEqual(em[1], "Hi,\n\nJust this one thing.\n\nThanks"); assert.strictEqual(em[2], "send"); assert.strictEqual(em[4], true); assert.ok(em[3].length >= 1);
+    assert.match(await toastText(pg), /Sent to/); assert.match(await pg.locator("dialog[open] .grp", { hasText: "Rescheduled" }).innerText(), /Emailed 6 Nov[\s\S]*emailed 6 Nov/);
+    T("email admin: your notes go in the draft, Send asks once more (Cancel keeps your edits), and exactly the edited text is sent as reply all; the week and item are marked emailed");
+    await pg.locator("dialog[open] .grp", { hasText: "Rescheduled" }).locator("[data-act=draft]").click(); await pg.waitForSelector("dialog[open] [data-act=mailgo][data-k=draft]:not([disabled])");
+    await pg.click("dialog[open] [data-act=mailgo][data-k=draft]"); await pg.waitForTimeout(250);
+    assert.strictEqual((await calls(pg, "api_emailAdmin"))[1][2], "draft"); assert.match(await toastText(pg), /Gmail drafts/);
+    T("Save as Gmail draft saves it without the extra step (nothing is sent)");
     await pg.close();
 
     // Stats: numbers add up across widgets, every widget opens its full history, the filter follows you

@@ -1,5 +1,5 @@
 // ---- SideQuest web page: Home, Lessons, Payslips, Payment claim, Profile ----
-const S = { students: [], lessons: [], statements: [], payslips: [], todos: [], overrides: [], eventtags: [] };
+const S = { students: [], lessons: [], statements: [], payslips: [], todos: [], overrides: [], eventtags: [], emails: [] };
 const COLS = Object.keys(S);
 let STATUS = {}, searchPoll = null, searchWasRunning = false;
 // While the background payslip search runs, check every 20 s and say when it's done
@@ -644,6 +644,7 @@ function vProfile() {
       <label class="chk"><input type="checkbox" id="pr_auto" ${PROFILE.autoLog !== "no" ? "checked" : ""}> Log classes from my calendar once they end</label>
       ${fld("pr_from", "Wages emails come from", PROFILE.senders, "text", 'placeholder="admin@agency.com"')}
       ${fld("pr_admin", "Their first name (for draft emails)", PROFILE.adminName)}
+      ${fld("pr_admin_email", "Their email address (used only if a wages email can't be found to reply to)", PROFILE.adminEmail)}
       <label class="chk"><input type="checkbox" id="pr_mail" ${PROFILE.emailSummary !== "no" ? "checked" : ""}> Email me when there's a pay problem or a new payslip</label>
       <div class="acts end"><button class="btn primary" data-act="saveprofile">Save</button></div>
     </aside>
@@ -661,12 +662,12 @@ const dv = id => $("#" + id).value.trim(), dn = id => { const x = dv(id); return
 
 function issuesDlg() {
   const g = issues();
-  const handledLi = i => `<li class="handled">${pill("", "Handled manually")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}<s>${esc(i.text)}</s>
+  const handledLi = i => `<li class="handled">${pill("", "Handled manually")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}<s>${esc(i.text)}</s>${itemEmailed(i)}
     <div class="why">${esc(i.ovr.reason)}${i.ovr.amount != null && i.ovr.amount !== "" ? ` · counts as <b>${eur(+i.ovr.amount)}</b>` : ""}${i.ovr.at ? ` · ${fmtD(i.ovr.at.slice(0, 10), { day: "numeric", month: "short" })}` : ""}
     <button class="link" data-act="ovrundo" data-k="${esc(i.okey)}">Undo</button></div></li>`;
   openDlg(`<h2>Pay check</h2><p class="muted small">Only things that change what you're paid. <span class="pill bad">Problem</span> means you could be paid less than you should; <span class="pill warn">Paid more</span> is just worth a look (often something not in your log yet). <span class="pill">Lesson count</span> means admin numbers a student's lessons differently from you: it doesn't change this week's pay, but it decides when their package (and your work) ends.</p>
-    ${g.length ? g.map(x => `<div class="grp"><div class="row-b"><b>${esc(x.title)}</b><span class="acts">${(x.stmt || x.counts) && x.list.length ? `<button class="btn ghost" data-act="draft" data-id="${x.key}">Draft email</button>` : ""}</span></div>
-      <ul>${x.list.map(i => `<li>${i.sev === "count" ? pill("", "Lesson count") : i.sev === "warn" ? pill("warn", "Paid more") : pill("bad", "Problem")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}${esc(i.text)}${i.lessonId ? ` <button class="link" data-act="openlesson" data-lid="${i.lessonId}">Open lesson</button>` : ""}${i.line && !i.matched ? ` <button class="link" data-act="fromline" data-g="${esc(x.key)}" data-i="${x.list.indexOf(i)}">Add it to my lessons</button>` : ""} <button class="link" data-act="ovr" data-k="${esc(i.okey)}">Handle manually</button></li>`).join("")}${x.handled.map(handledLi).join("")}</ul></div>`).join("") : `<p class="empty">Nothing to look at.</p>`}
+    ${g.length ? g.map(x => `<div class="grp"><div class="row-b"><b>${esc(x.title)}</b><span class="acts">${emailedTag(x)}${(x.stmt || x.counts) && (x.list.length || x.handled.length) ? `<button class="btn ghost" data-act="draft" data-id="${x.key}">Email ${esc(PROFILE.adminName || "admin")}</button>` : ""}</span></div>
+      <ul>${x.list.map(i => `<li>${i.sev === "count" ? pill("", "Lesson count") : i.sev === "warn" ? pill("warn", "Paid more") : pill("bad", "Problem")} ${i.date ? `<span class="muted">${fmtD(i.date)}</span> ` : ""}${esc(i.text)}${itemEmailed(i)}${i.lessonId ? ` <button class="link" data-act="openlesson" data-lid="${i.lessonId}">Open lesson</button>` : ""}${i.line && !i.matched ? ` <button class="link" data-act="fromline" data-g="${esc(x.key)}" data-i="${x.list.indexOf(i)}">Add it to my lessons</button>` : ""} <button class="link" data-act="ovr" data-k="${esc(i.okey)}">Handle manually</button></li>`).join("")}${x.handled.map(handledLi).join("")}</ul></div>`).join("") : `<p class="empty">Nothing to look at.</p>`}
     <div class="acts end"><button class="btn" data-act="close">Close</button></div>`);
 }
 function ovrDlg(okey) {
@@ -677,18 +678,38 @@ function ovrDlg(okey) {
       <p class="muted small">Admin's line says ${eur(it.line.subtotal)}. Change it if it should count differently, e.g. 0 for a class that shouldn't be paid. This changes "admin agrees" for that pay period, not your own log.</p>` : ""}
     <div class="acts end"><button class="btn ghost" data-act="issues">Back</button><button class="btn primary" data-act="ovrsave" data-k="${esc(okey)}">Save</button></div>`);
 }
+// When you emailed admin about a week, and which items were in it
+const sentFor = week => (S.emails || []).filter(e => e.weekStart === week).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+const emailWeek = g => g.stmt ? g.stmt.id : (() => { const d = [...g.list, ...g.handled].map(i => i.date).filter(Boolean).sort().pop(); const st = S.statements.filter(s => s.week && d && s.week.start <= d && d <= s.week.end)[0]; return st ? st.id : ""; })();
+function emailedTag(g) {
+  const e = sentFor(emailWeek(g)).find(x => (x.keys || []).some(k => String(k).startsWith(g.key + "#"))); if (!e) return "";
+  return `<span class="muted small">${e.mode === "send" ? "Emailed" : "Draft saved"} ${fmtD(String(e.at).slice(0, 10), { day: "numeric", month: "short" })}</span> `;
+}
+const itemEmailed = i => { const e = (S.emails || []).filter(x => (x.keys || []).includes(i.okey) && x.mode === "send").sort((a, b) => String(b.at).localeCompare(String(a.at)))[0]; return e ? ` <span class="muted small">· emailed ${fmtD(String(e.at).slice(0, 10), { day: "numeric", month: "short" })}</span>` : ""; };
+let draftCtx = null;
 function draftDlg(id) {
   const g = issues().find(x => x.key === id); if (!g) return;
+  const week = emailWeek(g), keys = [...g.list, ...g.handled].map(i => i.okey), who = PROFILE.adminName || "admin";
+  draftCtx = { week, keys, id };
+  const note = i => i.ovr && !i.ovr.legacy ? ` (my note: ${i.ovr.reason}${i.ovr.amount != null && i.ovr.amount !== "" ? `; should count as ${eur(+i.ovr.amount)}` : ""})` : "";
+  let text;
   if (g.counts) {
-    const lines = g.list.map(i => { const s = stu(i.studentId);
-      return `- ${s ? s.name : ""}: your email of ${fmtD(i.date)} has ${i.adminText}; by my records it was ${i.mine != null && i.mine !== "" ? i.mineText : "not a numbered lesson"}.`; }).join("\n");
-    const text = `Hi ${PROFILE.adminName || "there"},\n\nI went through the lesson numbers in the weekly wages emails and some don't match my records:\n\n${lines}\n\nCould you check these so the packages end at the right time? Happy to send my class log if that helps.\n\nThanks,\n${PROFILE.teacherName || ""}`;
-    return openDlg(`<h2>Email to admin</h2><p class="muted small">Copy this into your email. Nothing is sent from here.</p><textarea id="dtext" rows="14">${esc(text)}</textarea>
-      <div class="acts end"><button class="btn ghost" data-act="issues">Back</button><button class="btn primary" data-act="copy">Copy text</button></div>`);
-  }
-  const text = `Hi ${PROFILE.adminName || "there"},\n\nI checked the weekly wages for ${g.title.replace("Week of ", "")} against my records and found:\n\n${g.list.map(i => "- " + (i.date ? fmtD(i.date) + ": " : "") + i.text).join("\n")}\n\nCould you take a look when you get a chance?\n\nThanks,\n${(PROFILE.teacherName || "").split(" ")[0] || ""}`;
-  openDlg(`<h2>Email to admin</h2><p class="muted small">Copy this into your email. Nothing is sent from here.</p><textarea id="dtext" rows="12">${esc(text)}</textarea>
-    <div class="acts end"><button class="btn ghost" data-act="issues">Back</button><button class="btn primary" data-act="copy">Copy text</button></div>`);
+    const lines = [...g.list, ...g.handled].map(i => { const s = stu(i.studentId);
+      return `- ${s ? s.name : ""}: your email of ${fmtD(i.date)} has ${i.adminText}; by my records it was ${i.mine != null && i.mine !== "" ? i.mineText : "not a numbered lesson"}.${note(i)}`; }).join("\n");
+    text = `Hi ${PROFILE.adminName || "there"},\n\nI went through the lesson numbers in the weekly wages emails and some don't match my records:\n\n${lines}\n\nCould you check these so the packages end at the right time? Happy to send my class log if that helps.\n\nThanks,\n${PROFILE.teacherName || ""}`;
+  } else text = `Hi ${PROFILE.adminName || "there"},\n\nI checked the weekly wages for ${g.title.replace("Week of ", "")} against my records and found:\n\n${[...g.list, ...g.handled].map(i => "- " + (i.date ? fmtD(i.date) + ": " : "") + i.text + note(i)).join("\n")}\n\nCould you take a look when you get a chance?\n\nThanks,\n${(PROFILE.teacherName || "").split(" ")[0] || ""}`;
+  openDlg(`<h2>Email ${esc(who)}</h2><p class="muted small" id="dinfo">${week ? "Finding that week's wages email…" : "Couldn't tell which wages email this is about: copy the text instead."}</p>
+    <textarea id="dtext" rows="14">${esc(text)}</textarea><p class="muted small">Edit it however you like: only what's in the box is sent.</p>
+    <div class="acts end" id="dacts"><button class="btn ghost" data-act="issues">Back</button><button class="btn ghost" data-act="copy">Copy text</button>
+      ${week ? `<button class="btn ghost" data-act="mailgo" data-k="draft" disabled>Save as Gmail draft</button><button class="btn primary" data-act="mailask" disabled>Send to ${esc(who)}</button>` : ""}</div>`);
+  if (!week) return;
+  gs("api_emailInfo", week).then(inf => {
+    if (!draftCtx || draftCtx.week !== week || !$("#dinfo")) return;
+    draftCtx.to = inf.to;
+    if (!inf.to.length) { $("#dinfo").textContent = `Couldn't find that week's wages email in Gmail. Add ${who}'s email address on the Profile page to send a new email instead, or copy the text.`; return; }
+    $("#dinfo").innerHTML = `${inf.found ? `<b>Reply all</b> to the wages email of ${fmtD(inf.date)}` : `<b>New email</b> (the wages email wasn't found in Gmail)`}: ${esc(inf.to.join(", "))}<br>Subject: ${esc(inf.subject)}`;
+    document.querySelectorAll("#dacts [disabled]").forEach(b => b.disabled = false);
+  }).catch(e => { if ($("#dinfo")) $("#dinfo").textContent = "Couldn't look up the wages email (" + (e.message || e) + "). You can still copy the text."; });
 }
 // ---- Tell SideQuest what a calendar event is ----
 let pendingTag = null; // set while adding a new student from an event, so the event is linked once they're saved
@@ -1020,6 +1041,18 @@ document.addEventListener("click", async e => {
   }
   if (a === "issues") return issuesDlg();
   if (a === "draft") return draftDlg(D.id);
+  if (a === "mailask") { // a second, explicit step before anything is sent
+    const to = (draftCtx && draftCtx.to || []).join(", ");
+    $("#dacts").innerHTML = `<span class="muted small grow">Send this to ${esc(to)}?</span><button class="btn ghost" data-act="mailno">Cancel</button><button class="btn primary" data-act="mailgo" data-k="send">Yes, send</button>`; return;
+  }
+  if (a === "mailno") { const t = $("#dtext").value; draftDlg(draftCtx.id); if ($("#dtext")) $("#dtext").value = t; return; }
+  if (a === "mailgo") {
+    const body = ($("#dtext").value || "").trim(); if (!body) return toast("The email is empty.");
+    const mode = D.k === "send" ? "send" : "draft";
+    document.querySelectorAll("#dacts button").forEach(b => b.disabled = true);
+    try { const d = await gs("api_emailAdmin", draftCtx.week, body, mode, draftCtx.keys, true); applyAll(d); toast(mode === "send" ? `Sent to ${(draftCtx.to || []).join(", ")}` : "Saved in your Gmail drafts", 6000); return issuesDlg(); }
+    catch (e) { document.querySelectorAll("#dacts button").forEach(b => b.disabled = false); return toast((mode === "send" ? "Not sent: " : "Not saved: ") + (e.message || e), 8000); }
+  }
   if (a === "copy") { const x = $("#dtext"); try { await navigator.clipboard.writeText(x.value); toast("Copied"); } catch { x.select(); toast("Selected. Press Ctrl+C to copy."); } return; }
   if (a === "ovr") return ovrDlg(D.k);
   if (a === "ovrsave") {
@@ -1176,7 +1209,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "copyclaim") { const txt = claimTSV(); try { await navigator.clipboard.writeText(txt); toast("Copied. Paste it into Excel or an email."); } catch { toast("Your browser blocked copying."); } return; }
   if (a === "saveprofile") {
-    const p = { teacherName: dv("pr_name"), adminName: dv("pr_admin"), email: dv("pr_email"), subjects: dv("pr_subj"), calendarId: dv("pr_cal") || "primary", autoLog: $("#pr_auto").checked ? "yes" : "no", emailSummary: $("#pr_mail").checked ? "yes" : "no", senders: dv("pr_from") };
+    const p = { teacherName: dv("pr_name"), adminName: dv("pr_admin"), adminEmail: dv("pr_admin_email"), email: dv("pr_email"), subjects: dv("pr_subj"), calendarId: dv("pr_cal") || "primary", autoLog: $("#pr_auto").checked ? "yes" : "no", emailSummary: $("#pr_mail").checked ? "yes" : "no", senders: dv("pr_from") };
     t.disabled = true; try { applyAll(await gs("api_saveProfile", p)); toast("Profile saved"); } catch (er) { toast("Couldn't save: " + (er.message || er)); } t.disabled = false; return;
   }
   if (a === "saverates") {

@@ -9,9 +9,10 @@
 const TABS = {
   Students: ["id", "name", "subject", "code", "weekday", "time", "hours", "rate", "pkgSize", "priorCount", "startDate", "notes", "active", "calKeyword", "ownRate"],
   Lessons: ["id", "date", "time", "studentId", "label", "kind", "hours", "rate", "number", "topic", "homework", "notes", "followups", "followupsDone", "updatedAt", "eventId", "source", "followupsDoneAt"],
-  Statements: ["id", "weekStart", "weekEnd", "totalHours", "totalAmount", "lines", "raw", "source", "savedAt", "resolved"],
+  Statements: ["id", "weekStart", "weekEnd", "totalHours", "totalAmount", "lines", "raw", "source", "savedAt", "resolved", "messageId"],
   Payslips: ["id", "number", "payDate", "periodStart", "periodEnd", "gross", "net", "cumulativeGross", "paye", "usc", "receivedDate", "pdfUrl", "needsCheck", "source", "mismatchOk", "pdfText"],
   Processed: ["messageId", "date", "subject", "type", "result"],
+  Emails: ["id", "weekStart", "keys", "mode", "to", "at"],
   Settings: ["key", "value", "about"],
   Todos: ["id", "text", "done", "createdAt", "key", "doneAt"],
   Overrides: ["id", "key", "reason", "amount", "at"], // pay flags you handled by hand, with your reason
@@ -20,7 +21,7 @@ const TABS = {
 const COL_TAB = { students: "Students", lessons: "Lessons", statements: "Statements", payslips: "Payslips", todos: "Todos", overrides: "Overrides", eventtags: "EventTags" };
 const NUM = ["weekday", "hours", "rate", "pkgSize", "priorCount", "number", "totalHours", "totalAmount", "gross", "net", "cumulativeGross", "paye", "usc", "ownRate", "amount"];
 const BOOL = ["active", "followupsDone", "resolved", "needsCheck", "mismatchOk", "done"];
-const JSONF = ["lines"];
+const JSONF = ["lines", "keys"];
 const TZ = "Europe/Dublin";
 const today_ = () => Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd");
 const DEFAULT_SETTINGS = () => [
@@ -36,7 +37,7 @@ const DEFAULT_SETTINGS = () => [
   ["rateHistory", JSON.stringify([{ from: "2020-01-01", class: 35, trial: 35, other: 20 }]), "Your rates and the date each applies from. Change them on the Profile page."],
   ["lastRun", "", "Filled in automatically."],
 ];
-const PROFILE_KEYS = ["teacherName", "adminName", "email", "subjects", "photo", "theme", "senders", "emailSummary", "calendarId", "autoLog"];
+const PROFILE_KEYS = ["teacherName", "adminName", "adminEmail", "email", "subjects", "photo", "theme", "senders", "emailSummary", "calendarId", "autoLog"];
 const STATUS_KEYS = ["oldSearch", "oldSearchResult"];
 
 // ---------- Menu & web page ----------
@@ -135,7 +136,7 @@ function importHistory() {
 // ---------- Sheet storage ----------
 function sheet_(name) {
   const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName(name);
-  if (!sh && (name === "Overrides" || name === "EventTags")) { // added in a later version: create it the first time it's needed
+  if (!sh && (name === "Overrides" || name === "EventTags" || name === "Emails")) { // added in a later version: create it the first time it's needed
     sh = ss.insertSheet(name); sh.getRange(1, 1, 1, TABS[name].length).setValues([TABS[name]]).setFontWeight("bold"); sh.setFrozenRows(1);
     sh.getRange(1, 1, sh.getMaxRows(), TABS[name].length).setNumberFormat("@");
   }
@@ -199,7 +200,7 @@ function setSetting_(k, v) { upsert_("Settings", { key: k, value: v, about: ((DE
 function all_() {
   return {
     students: readRows_("Students"), lessons: readRows_("Lessons"),
-    statements: readRows_("Statements").map(stmtOut_), overrides: readRows_("Overrides"), eventtags: readRows_("EventTags"), payslips: readRows_("Payslips").map(p => { const { pdfText, ...r } = p; return { ...r, hasText: !!pdfText }; }),
+    statements: readRows_("Statements").map(stmtOut_), overrides: readRows_("Overrides"), eventtags: readRows_("EventTags"), emails: readRows_("Emails"), payslips: readRows_("Payslips").map(p => { const { pdfText, ...r } = p; return { ...r, hasText: !!pdfText }; }),
   };
 }
 
@@ -252,6 +253,41 @@ function api_save(col, id, data) {
   return withLock_(() => { const o = { ...data, id }; upsert_(COL_TAB[col], col === "statements" ? stmtIn_(o) : o); return true; });
 }
 function api_remove(col, id) { if (!COL_TAB[col]) throw new Error("Unknown list: " + col); return withLock_(() => { delete_(COL_TAB[col], id); return true; }); }
+// ---- Emailing admin about a week's pay problems ----
+// The weekly wages email a week came from: remembered on the statement, or found in the list of emails already read
+function wagesMessage_(weekStart) {
+  const st = readRows_("Statements").find(s => s.id === weekStart);
+  const ids = [st && st.messageId].concat(readRows_("Processed").filter(r => r.type === "weekly" && String(r.result).indexOf("Week of " + weekStart + ":") === 0).map(r => r.messageId).reverse()).filter(Boolean);
+  for (const id of ids) { try { const m = GmailApp.getMessageById(id); if (m) return m; } catch (e) {} }
+  return null;
+}
+const addrs_ = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
+// Who a reply-all goes to (shown before you send): the sender and everyone on To/Cc, minus you
+function api_emailInfo(weekStart) {
+  const m = wagesMessage_(String(weekStart)), me = String(Session.getEffectiveUser().getEmail() || "").toLowerCase();
+  if (!m) { const to = getSettings_().adminEmail || ""; return { found: false, to: to ? [to] : [], subject: "Weekly wages: week of " + weekStart }; }
+  const all = [m.getFrom()].concat(addrs_(m.getTo()), addrs_(m.getCc())).filter(a => a && a.toLowerCase().indexOf(me) < 0);
+  return { found: true, to: all.filter((a, i) => all.indexOf(a) === i), subject: "Re: " + m.getSubject().replace(/^re:\s*/i, ""), date: Utilities.formatDate(m.getDate(), TZ, "yyyy-MM-dd") };
+}
+// Reply all to that week's wages email (or, if it can't be found, a new email to admin's address from Profile).
+// mode "send" sends it; "draft" saves it to your Gmail drafts. confirmed must be true: the page asks you first.
+function api_emailAdmin(weekStart, body, mode, keys, confirmed) {
+  weekStart = String(weekStart); body = String(body || "").trim();
+  if (confirmed !== true) throw new Error("Not sent: confirm first.");
+  if (mode !== "send" && mode !== "draft") throw new Error("Unknown email action.");
+  if (!body) throw new Error("The email is empty.");
+  return withLock_(() => {
+    const m = wagesMessage_(weekStart), info = api_emailInfo(weekStart);
+    if (m) { if (mode === "send") m.replyAll(body); else m.createDraftReplyAll(body); }
+    else {
+      const to = getSettings_().adminEmail;
+      if (!to) throw new Error("Couldn't find that week's wages email in Gmail. Add admin's email address on the Profile page to send a new email instead.");
+      if (mode === "send") GmailApp.sendEmail(to, info.subject, body); else GmailApp.createDraft(to, info.subject, body);
+    }
+    upsert_("Emails", { id: weekStart + "@" + new Date().toISOString(), weekStart, keys: Array.isArray(keys) ? keys.map(String) : [], mode, to: info.to.join(", "), at: new Date().toISOString() });
+    return api_getAll();
+  });
+}
 function api_runNow() { const r = runCheck(); return { results: r, data: api_getAll() }; }
 function api_sync() { return api_getAll(); }
 // Every event in one week (Mon–Sun), classes matched to students, for the calendar grid
@@ -574,7 +610,7 @@ function handleMessage_(m) {
 
 function handleWeekly_(m, p, body) {
   const old = readRows_("Statements").find(s => s.id === p.week.start);
-  const stmt = { id: p.week.start, week: p.week, lines: p.lines, totalHours: p.totalHours, totalAmount: p.totalAmount, raw: body.slice(0, 20000), source: "email", savedAt: new Date().toISOString(), resolved: old ? old.resolved : false };
+  const stmt = { id: p.week.start, week: p.week, lines: p.lines, totalHours: p.totalHours, totalAmount: p.totalAmount, raw: body.slice(0, 20000), source: "email", savedAt: new Date().toISOString(), resolved: old ? old.resolved : false, messageId: m.getId() };
   upsert_("Statements", stmtIn_(stmt));
   const d = all_();
   const issues = L.moneyIssues(p, d.students, d.lessons).map(i => i.text);
