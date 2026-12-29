@@ -276,7 +276,7 @@ function api_emailAdmin(weekStart, body, mode, keys, confirmed) {
   if (confirmed !== true) throw new Error("Not sent: confirm first.");
   if (mode !== "send" && mode !== "draft") throw new Error("Unknown email action.");
   if (!body) throw new Error("The email is empty.");
-  return withLock_(() => {
+  withLock_(() => {
     const m = wagesMessage_(weekStart), info = api_emailInfo(weekStart);
     if (m) { if (mode === "send") m.replyAll(body); else m.createDraftReplyAll(body); }
     else {
@@ -284,9 +284,10 @@ function api_emailAdmin(weekStart, body, mode, keys, confirmed) {
       if (!to) throw new Error("Couldn't find that week's wages email in Gmail. Add admin's email address on the Profile page to send a new email instead.");
       if (mode === "send") GmailApp.sendEmail(to, info.subject, body); else GmailApp.createDraft(to, info.subject, body);
     }
-    upsert_("Emails", { id: weekStart + "@" + new Date().toISOString(), weekStart, keys: Array.isArray(keys) ? keys.map(String) : [], mode, to: info.to.join(", "), at: new Date().toISOString() });
-    return api_getAll();
+    upsert_("Emails", { id: weekStart + "@" + Utilities.getUuid(), weekStart, keys: Array.isArray(keys) ? keys.map(String) : [], mode, to: info.to.join(", "), at: new Date().toISOString() });
   });
+  // Only the Emails list changed: send that back, without a full reload and calendar sync (fast, and the lock is already free)
+  return { emails: readRows_("Emails") };
 }
 function api_runNow() { const r = runCheck(); return { results: r, data: api_getAll() }; }
 function api_sync() { return api_getAll(); }

@@ -54,7 +54,8 @@ const ctx = {
     sendEmail: (to, sub, b) => mailed.push(["new", to, sub, b]), createDraft: (to, sub, b) => mailed.push(["newDraft", to, sub, b]) },
   CalendarApp: { getDefaultCalendar: () => ({ getEvents: (a, b) => events.filter(e => e.getStartTime() >= a && e.getStartTime() < b) }), getCalendarById: () => null },
   MailApp: { sendEmail() {} }, Session: { getEffectiveUser: () => ({ getEmail: () => "alex@example.com" }) },
-  LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
+  // Like the real script lock: asking for it again while it's held waits (here: fails), so a lock taken inside another is caught
+  LockService: (() => { let held = false; return { getScriptLock: () => ({ waitLock() { if (held) throw new Error("lock already held (nested lock)"); held = true; }, tryLock() { if (held) return false; held = true; return true; }, releaseLock() { held = false; } }) }; })(),
   Utilities: { formatDate: fmt, getUuid: () => Math.random().toString(16).slice(2), base64Decode: b => Buffer.from(b, "base64"), newBlob: (bytes, type, name) => ({ getName: () => name, copyBlob() { return { setName() { return this; } }; } }) },
   ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, WeekDay: { MONDAY: 1, TUESDAY: 2 }, newTrigger: h => { const t = { timeBased: () => t, onWeekDay: () => t, atHour: () => t, inTimezone: () => t, after: () => t, create() { made.push(h); } }; return t; }, getService: () => ({ getUrl: () => "" }) },
   DriveApp: { getFoldersByName: () => ({ hasNext: () => false }), createFolder: () => ({ createFile: () => ({ getUrl: () => "https://drive.google.com/file/d/X/view" }) }), getFileById: () => ({ setTrashed() {}, getBlob: () => ({}) }) },
@@ -121,7 +122,9 @@ assert(!iss.some(i => /Row 3|lesson count/.test(i.text))); T("weekly email: cosm
   assert.throws(() => G.api_emailAdmin("2026-01-05", "Hi", "send", [], true), /Profile/); T("a week whose wages email can't be found asks for admin's address instead of guessing");
   G.setSetting_("adminEmail", "wages@example.com"); G.api_emailAdmin("2026-01-05", "Hi", "send", [], true);
   assert.deepStrictEqual(mailed[2], ["new", "wages@example.com", "Weekly wages: week of 2026-01-05", "Hi"]); T("…and with it, sends a new email to that address");
-  assert.ok(G.api_getAll().emails.length === 3); T("the page gets the list of emails sent, to mark what you've raised");
+  { const n = G.api_getAll().emails.length; assert.strictEqual(n, 3, "emails recorded: " + n); } T("the page gets the list of emails sent, to mark what you've raised");
+  assert.ok(Array.isArray(G.api_emailAdmin(week, "Quick", "draft", [], true).emails)); mailed.length = 3;
+  T("after sending, only the list of emails comes back: no full reload or calendar sync while you wait");
   G.upsert_("Statements", { ...stm, messageId: "" }); G.api_emailAdmin(week, "Older week", "send", [], true);
   assert.strictEqual(mailed[3][0], "replyAll"); assert.ok(/^m[23]$/.test(mailed[3][1])); T("a week saved before this update still finds its wages email (from the list of emails already read)");
 }

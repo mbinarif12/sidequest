@@ -37,7 +37,7 @@ const pretendServer = `<script>(function () {
     api_runNow: () => ({ results: [{ subject: "Weekly wages", result: "Checked" }], data: all() }),
     api_readSlipPdf: () => ({ read: true, payDate: "2026-11-30", periodStart: "2026-10-26", periodEnd: "2026-11-29", gross: 500, net: 490, paye: 0, usc: 10, pdfUrl: "https://drive.google.com/x", pdfText: "x" }),
     api_emailInfo: w => ({ found: true, to: ["Admin <admin@example.com>", "office@example.com"], subject: "Re: Weekly wages", date: w }),
-    api_emailAdmin: (w, body, mode, keys, ok) => { if (ok !== true) throw new Error("Not sent: confirm first."); (STATE.emails = STATE.emails || []).push({ id: w + "@" + Date.now(), weekStart: w, keys, mode, at: "2026-11-06T15:00:00.000Z" }); return all(); },
+    api_emailAdmin: (w, body, mode, keys, ok) => { if (ok !== true) throw new Error("Not sent: confirm first."); (STATE.emails = STATE.emails || []).push({ id: w + "@" + Date.now(), weekStart: w, keys, mode, at: "2026-11-06T15:00:00.000Z" }); return { emails: all().emails }; },
     api_findOldPayslips: () => ({ result: { found: 0, months: [], already: [], emails: 3, problems: [], missing: [] }, data: all() }),
   };
   window.google = { script: { get run() { let ok = () => {}, bad = () => {}; const r = new Proxy({}, { get(_, k) {

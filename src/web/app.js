@@ -1050,7 +1050,9 @@ document.addEventListener("click", async e => {
     const body = ($("#dtext").value || "").trim(); if (!body) return toast("The email is empty.");
     const mode = D.k === "send" ? "send" : "draft";
     document.querySelectorAll("#dacts button").forEach(b => b.disabled = true);
-    try { const d = await gs("api_emailAdmin", draftCtx.week, body, mode, draftCtx.keys, true); applyAll(d); toast(mode === "send" ? `Sent to ${(draftCtx.to || []).join(", ")}` : "Saved in your Gmail drafts", 6000); return issuesDlg(); }
+    const busy = $("#dacts .grow") || $("#dacts").insertAdjacentElement("afterbegin", Object.assign(document.createElement("span"), { className: "muted small grow" }));
+    busy.textContent = mode === "send" ? "Sending…" : "Saving the draft in Gmail…";
+    try { const d = await gs("api_emailAdmin", draftCtx.week, body, mode, draftCtx.keys, true); S.emails = d.emails || S.emails; toast(mode === "send" ? `Sent to ${(draftCtx.to || []).join(", ")}` : "Saved in your Gmail drafts", 6000); return issuesDlg(); }
     catch (e) { document.querySelectorAll("#dacts button").forEach(b => b.disabled = false); return toast((mode === "send" ? "Not sent: " : "Not saved: ") + (e.message || e), 8000); }
   }
   if (a === "copy") { const x = $("#dtext"); try { await navigator.clipboard.writeText(x.value); toast("Copied"); } catch { x.select(); toast("Selected. Press Ctrl+C to copy."); } return; }
